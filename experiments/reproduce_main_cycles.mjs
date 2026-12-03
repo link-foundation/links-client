@@ -1,6 +1,9 @@
-// Reproduce finding (f) of issue #28 on the 1.x code: getMenuStructure and
-// deleteMenuItem recurse without a visited set, so a menu link that is its
-// own parent (1 1) or a two-cycle (1 2) (2 1) never finishes.
+// Reproduce findings (f) and (a) of issue #28 on the 1.x code:
+// - getMenuStructure and deleteMenuItem recurse without a visited set, so a
+//   menu link that is its own parent (1 1) or a two-cycle (1 2) (2 1) never
+//   finishes;
+// - LinkDBService.parseLinks reads clink output with (\d+): (\d+) (\d+), so
+//   every link with a name is dropped.
 //
 // Usage (run from the repository root):
 //   mkdir -p /tmp/main-src && git archive main js | tar -x -C /tmp/main-src
@@ -20,6 +23,14 @@ if (!root) {
 }
 const modulePath = path.resolve(root, 'src/services/menu-storage-service.js');
 const { default: MenuStorageService } = await import(pathToFileURL(modulePath).href);
+const { default: LinkDBService } = await import(
+  pathToFileURL(path.resolve(root, 'src/services/link-db-service.js')).href
+);
+
+// clink 5.x output for a database with two anonymous and two named links
+const output = ['(1: 1 1)', '(home: home home)', '(3: home 1)', '(4: 1 3)'].join('\n');
+const parsed = new LinkDBService('unused.links').parseLinks(output);
+console.log(`parseLinks read ${parsed.length} of 4 links: ${JSON.stringify(parsed)}`);
 
 const cases = {
   'self-loop (1 1)': [{ id: 10, source: 1, target: 1 }],
@@ -76,3 +87,4 @@ for (const [label, links] of Object.entries(cases)) {
 if ((await run('self-loop (1 1)', cases['self-loop (1 1)'], deleteItem)) === 'timeout') unfinished += 1;
 
 console.log(unfinished > 0 ? `${unfinished} traversals did not finish` : 'all traversals finished');
+process.exitCode = unfinished > 0 || parsed.length < 4 ? 1 : 0;
