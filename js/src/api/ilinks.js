@@ -167,9 +167,13 @@ class ILinks {
 
       // Update first matching link
       const linkToUpdate = filtered[0];
-      const [newSource, newTarget] = substitution.length === 2
-        ? substitution
-        : [substitution[1], substitution[2]];
+      const [newId, newSource, newTarget] = substitution.length === 2
+        ? [null, substitution[0], substitution[1]]
+        : substitution;
+      if (newId !== null && newId !== undefined && newId !== this.constants.Null &&
+          !isVariable(newId) && newId !== linkToUpdate.id) {
+        throw new Error(`Cannot rename ${String(linkToUpdate.id)} to ${String(newId)}: update keeps the id, so pass Any, Null or the same id`);
+      }
 
       const before = { ...linkToUpdate };
       const updated = await this.db.updateLink(linkToUpdate.id, newSource, newTarget);
