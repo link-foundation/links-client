@@ -134,8 +134,30 @@ class TestSharedScenarios:
         stats = auth.get_statistics()
         assert [stats["users"]["files"], stats["tokens"]["files"], stats["passwords"]["files"]] == [1, 1, 0]
         assert [link["id"] for link in link_db.read_all_links() if link["source"] == TOKEN_TYPE] == [token["tokenId"]]
-        assert auth.delete_user("user_0") is True
+        assert auth.delete_user("user_0") is False
         assert len(auth.get_all_users()) == 1
+
+    def test_deletes_only_instances_of_the_type_never_type_markers(self, auth, link_db):
+        user = auth.create_user(ALICE)
+        token = auth.create_token(user["userId"], {"apiKey": "key"})
+        password = auth.set_password(user["userId"], {"hash": "h", "salt": "s"})
+        before = link_db.read_all_links()
+
+        # Deleting a marker would cascade to every instance (and `type` to every marker)
+        attempts = [
+            (auth.delete_user, [USER_TYPE, "type", token["tokenId"]]),
+            (auth.delete_token, [TOKEN_TYPE, "type", user["userId"]]),
+            (auth.delete_password, [PASSWORD_TYPE, "type", user["userId"]]),
+        ]
+        for method, names in attempts:
+            for name in names:
+                assert method(name) is False, f"{method.__name__}({name})"
+        assert link_db.read_all_links() == before
+        assert auth.get_user(user["userId"]) == user
+        assert auth.get_token(token["tokenId"]) == token
+
+        assert auth.delete_password(password["passwordId"]) is True
+        assert auth.get_user_password(user["userId"]) is None
 
 
 class TestEmulatedOnly:

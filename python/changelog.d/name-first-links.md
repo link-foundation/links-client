@@ -18,6 +18,7 @@
 
 - Menu reads and deletes, and nested reads in RecursiveLinks, terminate on self-loops and cycles: traversals use work lists with visited sets, and repeated menu items are marked `_ref: True`.
 - `MenuStorageService.delete_menu_item` and `LinkDBService.delete_menu_item` delete only menu items and return False for other names; deleting a type marker would have cascaded to all of its instances.
+- `AuthStorageService.delete_user`, `delete_token` and `delete_password` delete only users, tokens and passwords and return False for other names, such as the type markers.
 
 ### Removed
 

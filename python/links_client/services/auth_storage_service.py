@@ -135,8 +135,20 @@ class AuthStorageService:
             links.append({"source": entity_id, "target": owner})
         self.link_db.create_links(links)
 
-    def _delete_entity(self, entity_id: str) -> None:
-        """Delete an entity link and the relations that refer to it."""
+    def _is_instance(self, type_name: str, entity_id: Any) -> bool:
+        """Whether ``entity_id`` is an instance ``(id: type id)`` of ``type_name``."""
+        link = self.link_db.read_link(entity_id)
+        return bool(link) and _same(link["source"], type_name) and _same(link["target"], entity_id)
+
+    def _delete_entity(self, type_name: str, entity_id: str) -> bool:
+        """Delete an instance of ``type_name`` and the relations that refer to it.
+
+        Returns False and deletes nothing when ``entity_id`` is not an instance
+        of ``type_name``: clink deletes cascade, so deleting a type marker such
+        as ``user`` would delete every user, and ``type`` every marker.
+        """
+        if not self._is_instance(type_name, entity_id):
+            return False
         # clink deletes the links that refer to a deleted link; sweep any left over
         self.link_db.delete_link(entity_id)
         leftovers = [
@@ -145,6 +157,7 @@ class AuthStorageService:
         ]
         for link in leftovers:
             self.link_db.delete_link(link["id"])
+        return True
 
     def _owned_by(self, type_name: str, owner: str) -> List[str]:
         """Names of the instances of ``type_name`` that belong to ``owner``."""
@@ -217,12 +230,17 @@ class AuthStorageService:
         return updated_user
 
     def delete_user(self, user_id: str) -> bool:
-        """Delete user and all associated data (tokens, passwords)"""
+        """Delete user and all associated data (tokens, passwords).
+
+        Returns False and deletes nothing when ``user_id`` is not a user.
+        """
+        if not self._is_instance(USER_TYPE, user_id):
+            return False
         for token in self.get_user_tokens(user_id):
             self.delete_token(token["tokenId"])
         for password in self.get_user_passwords(user_id):
             self.delete_password(password["passwordId"])
-        self._delete_entity(user_id)
+        self._delete_entity(USER_TYPE, user_id)
         self._remove_file(self.users_dir, user_id, "userId")
         return True
 
@@ -255,8 +273,9 @@ class AuthStorageService:
         return tokens
 
     def delete_token(self, token_id: str) -> bool:
-        """Delete a token"""
-        self._delete_entity(token_id)
+        """Delete a token; False (nothing deleted) when ``token_id`` is not a token"""
+        if not self._delete_entity(TOKEN_TYPE, token_id):
+            return False
         self._remove_file(self.tokens_dir, token_id, "tokenId")
         return True
 
@@ -293,8 +312,9 @@ class AuthStorageService:
         return passwords
 
     def delete_password(self, password_id: str) -> bool:
-        """Delete a password"""
-        self._delete_entity(password_id)
+        """Delete a password; False (nothing deleted) when ``password_id`` is not a password"""
+        if not self._delete_entity(PASSWORD_TYPE, password_id):
+            return False
         self._remove_file(self.passwords_dir, password_id, "passwordId")
         return True
 

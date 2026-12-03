@@ -133,8 +133,31 @@ for (const backend of backends) {
       const stats = await auth.getStatistics();
       assert.deepEqual([stats.users.files, stats.tokens.files, stats.passwords.files], [1, 1, 0]);
       assert.deepEqual((await db.readAllLinks()).filter(link => link.source === TOKEN_TYPE).map(link => link.id), [token.tokenId]);
-      assert.equal(await auth.deleteUser('user_0'), true);
+      assert.equal(await auth.deleteUser('user_0'), false);
       assert.equal((await auth.getAllUsers()).length, 1);
+    });
+
+    test('deletes only instances of the type, never type markers', async (auth, { db }) => {
+      const user = await auth.createUser(alice);
+      const token = await auth.createToken(user.userId, { apiKey: 'key' });
+      const password = await auth.setPassword(user.userId, { hash: 'h', salt: 's' });
+      const before = await db.readAllLinks();
+
+      // Deleting a marker would cascade to every instance (and `type` to every marker)
+      const attempts = [
+        ['deleteUser', [USER_TYPE, 'type', token.tokenId]],
+        ['deleteToken', [TOKEN_TYPE, 'type', user.userId]],
+        ['deletePassword', [PASSWORD_TYPE, 'type', user.userId]]
+      ];
+      for (const [method, names] of attempts) {
+        for (const name of names) assert.equal(await auth[method](name), false, `${method}(${name})`);
+      }
+      assert.deepEqual(await db.readAllLinks(), before);
+      assert.deepEqual(await auth.getUser(user.userId), user);
+      assert.deepEqual(await auth.getToken(token.tokenId), token);
+
+      assert.equal(await auth.deletePassword(password.passwordId), true);
+      assert.equal(await auth.getUserPassword(user.userId), null);
     });
   });
 }

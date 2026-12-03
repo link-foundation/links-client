@@ -88,7 +88,10 @@ followed once:
 - `deleteMenuItem` / `delete_menu_item` removes the item and every item below
   it, following each item once. It deletes nothing and returns false for a
   name that is not a menu item, such as a type marker, because deleting a
-  marker would cascade to all of its instances.
+  marker would cascade to all of its instances. For the same reason
+  `deleteUser` / `delete_user`, `deleteToken` / `delete_token` and
+  `deletePassword` / `delete_password` delete only users, tokens and passwords
+  and return false for any other name.
 - `readAsNested` / `read_as_nested` returns the plain reference where a link
   would repeat one of its ancestors.
 - Converting a host value that contains itself (for example a Python list that
