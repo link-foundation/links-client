@@ -453,6 +453,22 @@ fn deletes_only_menu_items_never_type_markers() {
 }
 
 #[test]
+fn keeps_a_group_item_whose_only_data_is_its_children() {
+    on_each_backend(|fixture| async move {
+        let menu = menu(&fixture);
+        // The group is stored with the data {}, which is still an item
+        menu.store_menu_structure(&[json!({"items": [{"label": "Child"}]})], None)
+            .await
+            .unwrap();
+        let structure = menu.get_menu_structure(None).await.unwrap();
+        assert_eq!(structure.len(), 1);
+        assert_eq!(structure[0].data, json!({}));
+        assert_eq!(outline(&structure[0].items), json!(["Child"]));
+        assert_eq!(menu.get_all_menu_items().await.unwrap().len(), 2);
+    });
+}
+
+#[test]
 fn deletes_a_long_cycle_reached_from_a_root() {
     on_emulator(|fixture| async move {
         let menu = menu(&fixture);
