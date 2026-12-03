@@ -31,6 +31,17 @@ fn is_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// clink reads an unquoted `*` as "any link" (address 4294967292), never as
+/// a name: it cannot be created, and as an index it matches every link.
+pub(crate) const ANY_TOKEN: &str = "*";
+
+/// Names that are always quoted for clink, although links notation would
+/// read them back unquoted: digit-only names, which clink would read as
+/// addresses, and `*`, which clink would read as "any link".
+fn always_quoted(name: &str) -> bool {
+    is_digits(name) || name == ANY_TOKEN
+}
+
 impl Reference {
     /// A name reference.
     pub fn name(name: impl Into<String>) -> Self {
@@ -67,8 +78,10 @@ impl Reference {
     ///
     /// Names are quoted when links notation needs it. Names made only of
     /// digits are always quoted, so `'1'` stays the name "1" and is never read
-    /// as address 1. Empty names and names starting with `$` are rejected:
-    /// clink prints `$` names unquoted and would read them back as variables.
+    /// as address 1. The name `*` is always quoted too: unquoted, clink reads
+    /// it as "any link", so deleting `*` would delete every link. Empty names
+    /// and names starting with `$` are rejected: clink prints `$` names
+    /// unquoted and would read them back as variables.
     pub fn to_query(&self) -> Result<String, InvalidReference> {
         match self {
             Self::Address(address) => Ok(address.to_string()),
@@ -78,7 +91,7 @@ impl Reference {
             Self::Name(name) if name.starts_with('$') => Err(InvalidReference(format!(
                 "Link names must not start with \"$\" (clink reads them as variables): {name}"
             ))),
-            Self::Name(name) if is_digits(name) => Ok(format!("'{name}'")),
+            Self::Name(name) if always_quoted(name) => Ok(format!("'{name}'")),
             Self::Name(name) => Ok(quote_reference(name)),
         }
     }
@@ -120,7 +133,7 @@ impl fmt::Display for Reference {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Address(address) => write!(f, "{address}"),
-            Self::Name(name) if is_digits(name) => write!(f, "'{name}'"),
+            Self::Name(name) if always_quoted(name) => write!(f, "'{name}'"),
             Self::Name(name) => f.write_str(&quote_reference(name)),
         }
     }
@@ -362,12 +375,29 @@ mod tests {
 
     #[test]
     fn names_with_digits_round_trip() {
-        for name in ["1", "12", "007", "my item", "12:30", "a(b)", "name"] {
+        for name in [
+            "1", "12", "007", "my item", "12:30", "a(b)", "name", "*", "a*",
+        ] {
             let reference = Reference::name(name);
             let text = reference.to_query().unwrap();
             let parsed = parse_links(&format!("({text}: {text} {text})"));
             assert_eq!(parsed, vec![Link::new(name, name, name)], "{name}");
         }
+    }
+
+    #[test]
+    fn quotes_the_name_star_so_clink_never_reads_it_as_any_link() {
+        let star = Reference::name("*");
+        assert_eq!(star.to_query().unwrap(), "'*'");
+        assert_eq!(star.to_string(), "'*'");
+        assert_eq!(Reference::name("a*").to_query().unwrap(), "a*");
+        let query = format!("({0}: user {0})", star.to_query().unwrap());
+        assert_eq!(parse_links(&query), vec![Link::new("*", "user", "*")]);
+        // clink prints the name back unquoted; it is still the name "*"
+        assert_eq!(
+            parse_links("(*: user *)"),
+            vec![Link::new("*", "user", "*")]
+        );
     }
 
     #[test]

@@ -18,7 +18,17 @@ use support::{on_each_backend, sorted, sorted_ids};
 fn names_with_digits_spaces_quotes_and_other_scripts_round_trip() {
     on_each_backend(|fixture| async move {
         let db = fixture.db("names.links");
-        let names = ["42", "007", "a b", "it's", "Главное", "пункт 2", "item_7"];
+        let names = [
+            "42",
+            "007",
+            "a b",
+            "it's",
+            "Главное",
+            "пункт 2",
+            "item_7",
+            "*",
+            "a*",
+        ];
         for name in names {
             assert_eq!(
                 db.create_named_link(name, "thing", name).await.unwrap(),
@@ -414,6 +424,29 @@ fn deletes_only_menu_items_never_type_markers() {
         assert!(db.delete_menu_item(home.clone()).await.unwrap());
         assert_eq!(db.read_link(home).await.unwrap(), None);
         assert_eq!(db.get_all_menu_items().await.unwrap(), Vec::<Link>::new());
+    });
+}
+
+#[test]
+fn updates_and_deletes_the_link_named_star_and_nothing_else() {
+    // Unquoted, clink reads * as "any link", which matches every link
+    on_each_backend(|fixture| async move {
+        let db = fixture.db("star.links");
+        db.ensure_types(false).await.unwrap();
+        db.create_instance(USER_TYPE, "alice").await.unwrap();
+        assert_eq!(
+            db.create_instance(USER_TYPE, "*").await.unwrap(),
+            Link::new("*", USER_TYPE, "*")
+        );
+        assert_eq!(
+            db.update_link("*", "alice", "*").await.unwrap(),
+            Some(Link::new("*", "alice", "*"))
+        );
+        assert!(db.delete_link("*").await.unwrap());
+        assert_eq!(db.read_link("*").await.unwrap(), None);
+        let mut expected = db.types().to_vec();
+        expected.push(Link::new("alice", USER_TYPE, "alice"));
+        assert_eq!(sorted(db.read_all_links().await.unwrap()), sorted(expected));
     });
 }
 

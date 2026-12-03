@@ -15,13 +15,16 @@
 //! - a batch registers its new names first, then defines them in order;
 //! - an update to a pair that already exists merges the updated link into the
 //!   link that has the pair;
-//! - delete removes every link that refers to the deleted one, transitively.
+//! - delete removes every link that refers to the deleted one, transitively;
+//! - an unquoted `*` is "any link" (address 4294967292), never a name: it
+//!   cannot be created or used as a value, and as an index it matches every
+//!   link; a quoted `'*'` is an ordinary name, which clink prints unquoted.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use crate::references::{node_reference, node_values, parse_notation, Node, Reference};
+use crate::references::{node_reference, node_values, parse_notation, Node, Reference, ANY_TOKEN};
 use crate::services::clink::{QueryFuture, QueryOptions, QueryRunner};
 use crate::services::link_db_service::LinkDBError;
 
@@ -36,8 +39,23 @@ struct Store {
     queries: Vec<String>,
 }
 
+/// What clink 5.6.0 says when asked to store its "any link" constant.
+const ANY_ERROR: &str = "Query error: Cannot ensure unsupported link address 4294967292. Only non-zero internal references in the supported range can be created.";
+
 fn is_variable(reference: &Reference) -> bool {
     reference.is_variable()
+}
+
+/// Whether the reference of a node is an unquoted `*`, which clink reads as
+/// its "any link" constant, never as a name (verified with clink 5.6.0).
+fn is_any_token(node: &Node) -> bool {
+    node_reference(node).is_some_and(|reference| {
+        reference.value == ANY_TOKEN
+            && reference
+                .raw
+                .as_deref()
+                .is_none_or(|raw| raw == reference.value)
+    })
 }
 
 fn leaf_reference(node: &Node) -> Outcome<Reference> {
@@ -61,7 +79,12 @@ impl Store {
     fn print(&self, address: u64) -> String {
         self.name_of.get(&address).map_or_else(
             || address.to_string(),
-            |name| Reference::name(name.clone()).to_string(),
+            // clink prints the name `*` unquoted, although it reads an
+            // unquoted `*` as "any link"
+            |name| match name.as_str() {
+                ANY_TOKEN => ANY_TOKEN.to_string(),
+                name => Reference::name(name).to_string(),
+            },
         )
     }
 
@@ -102,7 +125,11 @@ impl Store {
 
     /// Resolve a value of a substitution to an address, creating points when allowed.
     fn resolve(&mut self, node: &Node, auto_create: bool, out: &mut Vec<String>) -> Outcome<u64> {
-        match leaf_reference(node)? {
+        let reference = leaf_reference(node)?;
+        if is_any_token(node) {
+            return Err(ANY_ERROR.to_string());
+        }
+        match reference {
             Reference::Address(0) => {
                 Err("0 is the null link and cannot be used in a substitution".to_string())
             }
@@ -148,6 +175,10 @@ impl Store {
         let reference = node_reference(node)
             .map(Reference::from_syntax)
             .ok_or_else(|| "MemoryClink needs an index in a restriction".to_string())?;
+        if is_any_token(node) {
+            // "Any link" matches every link, even when a link is named `*`
+            return Ok(self.links.keys().copied().collect());
+        }
         Ok(match reference {
             Reference::Address(address) => {
                 if self.links.contains_key(&address) {
@@ -166,6 +197,9 @@ impl Store {
     }
 
     fn name_of_node(node: &Node) -> Outcome<Option<String>> {
+        if is_any_token(node) {
+            return Err(ANY_ERROR.to_string());
+        }
         match node_reference(node).map(Reference::from_syntax) {
             None => Ok(None),
             Some(Reference::Name(name)) => Ok(Some(name)),
@@ -570,6 +604,48 @@ mod tests {
             .execute(Path::new("t.links"), "() ((a b))", QueryOptions::changes())
             .unwrap_err();
         assert!(error.to_string().contains("non-existent link 'a'"));
+    }
+
+    #[test]
+    fn reads_an_unquoted_star_as_any_link_like_clink_5_6() {
+        // experiments/evidence/probe-star-560.txt
+        let clink = MemoryClink::new();
+        let changes = QueryOptions::changes();
+        run(
+            &clink,
+            "() ((type: type type) (user: type user) (alice: user alice))",
+            changes,
+        );
+        let error = clink
+            .execute(Path::new("t.links"), "() ((*: user *))", changes)
+            .unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("Cannot ensure unsupported link address 4294967292"));
+        assert_eq!(
+            run(&clink, "() (('*': user '*'))", changes),
+            "() ((*: user *))"
+        );
+        assert_eq!(
+            run(&clink, "((('*': $s $t)) (('*': $s $t)))", changes),
+            "((*: user *)) ((*: user *))"
+        );
+        let all = run(&clink, "(((*: $s $t)) ((*: $s $t)))", changes);
+        assert_eq!(all.lines().count(), 4, "{all}");
+        assert_eq!(
+            run(&clink, "((('*': $s $t)) ())", changes),
+            "((4: user 4)) ()"
+        );
+        let deleted = run(&clink, "(((*: $s $t)) ())", changes);
+        assert_eq!(deleted.lines().count(), 3, "{deleted}");
+        assert_eq!(
+            run(
+                &clink,
+                "((($i: $s $t)) (($i: $s $t)))",
+                QueryOptions::after()
+            ),
+            ""
+        );
     }
 
     #[test]
