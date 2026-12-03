@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import logger from '../utils/logger.js';
 import {
+  formatLink,
   formatReference,
   isReference,
   parseChanges,
@@ -69,10 +70,6 @@ function samePair(link, source, target) {
   return link !== null && link !== undefined && link.source === source && link.target === target;
 }
 
-function describe(link) {
-  return `(${formatReference(link.id)}: ${formatReference(link.source)} ${formatReference(link.target)})`;
-}
-
 /**
  * Check named links against the stored links before they are created.
  *
@@ -99,7 +96,7 @@ export function checkNamedLinks(links, existing) {
     const current = byId.get(link.id);
     if (current) {
       if (!samePair(current, link.source, link.target)) {
-        throw new Error(`Link name ${formatReference(link.id)} is already used by ${describe(current)}`);
+        throw new Error(`Link name ${formatReference(link.id)} is already used by ${formatLink(current)}`);
       }
       present.push(current);
       continue;
@@ -107,7 +104,7 @@ export function checkNamedLinks(links, existing) {
     const key = pairKey(link.source, link.target);
     const owner = byPair.get(key) ?? planned.get(key);
     if (owner && owner.id !== link.id) {
-      throw new Error(`Cannot create ${describe(link)}: the pair already belongs to ${describe(owner)}, and doublets are unique, so clink would rename that link`);
+      throw new Error(`Cannot create ${formatLink(link)}: the pair already belongs to ${formatLink(owner)}, and doublets are unique, so clink would rename that link`);
     }
     planned.set(key, link);
   }
