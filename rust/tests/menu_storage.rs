@@ -469,6 +469,55 @@ fn keeps_a_group_item_whose_only_data_is_its_children() {
 }
 
 #[test]
+fn writes_menu_json_like_the_javascript_package() {
+    on_emulator(|fixture| async move {
+        let menu = menu(&fixture);
+        // An item stored with its own `items` field, and a child placed below it
+        let group = menu
+            .store_menu_item(&json!({"label": "Group", "items": ["stale"]}), None)
+            .await
+            .unwrap();
+        let child = menu
+            .store_menu_item(&json!({"label": "Child"}), Some(group.as_str().into()))
+            .await
+            .unwrap();
+        let tree =
+            |entries: Vec<MenuEntry>| entries.iter().map(MenuEntry::to_json).collect::<Vec<_>>();
+
+        // The children in the database replace the stored `items`
+        let structure = tree(menu.get_menu_structure(None).await.unwrap());
+        assert_eq!(structure.len(), 1);
+        assert_eq!(structure[0]["items"].as_array().unwrap().len(), 1);
+        assert_eq!(structure[0]["items"][0]["label"], json!("Child"));
+
+        // ... even when no child has data
+        std::fs::remove_file(menu.data_dir().join(format!("{child}.json"))).unwrap();
+        let structure = tree(menu.get_menu_structure(None).await.unwrap());
+        assert_eq!(
+            structure,
+            [json!({"label": "Group", "_linkId": group, "_itemId": group})]
+        );
+
+        // The flat list names the parent, null for a root item
+        menu.store_menu_item(&json!({"label": "Child"}), Some(group.as_str().into()))
+            .await
+            .unwrap();
+        let mut flat: Vec<Value> = menu
+            .get_all_menu_items()
+            .await
+            .unwrap()
+            .iter()
+            .map(MenuEntry::to_flat_json)
+            .collect();
+        flat.sort_by_key(|entry| entry["label"].to_string());
+        assert_eq!(flat[0]["_itemId"], json!(child));
+        assert_eq!(flat[0]["_parentId"], json!(group));
+        assert_eq!(flat[1]["_itemId"], json!(group));
+        assert_eq!(flat[1]["_parentId"], Value::Null);
+    });
+}
+
+#[test]
 fn deletes_a_long_cycle_reached_from_a_root() {
     on_emulator(|fixture| async move {
         let menu = menu(&fixture);

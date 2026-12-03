@@ -15,6 +15,7 @@
 - `types.lino`, `links_client::types` and `LinkDBService::ensure_types`, `create_instance`, `get_instances`, `create_named_link`, `create_links`, `find_links`.
 - `links_client::references` (`Reference`, `Link`, `parse_links`, `parse_changes`, `format_link`, ...) and `links_client::js_json`, which writes the JSON text of JavaScript's `JSON.stringify`, so content names match the other clients.
 - `RecursiveLinks::create_sequence` / `read_sequence`: lists longer than two become explicit sequences `(S: sequence S)`, `(S.1: S e1)`, ...; `create_from_nested_array`, `create_from_nested_object`, `read_as_nested`, `to_links_notation` and `parse_links_notation`.
+- `MenuEntry::to_json` and `MenuEntry::to_flat_json` write the menu JSON of the JavaScript client (`_linkId`, `_itemId`, `_ref`, `items`, and `_parentId` in the flat list); children in the database replace any stored `items` field.
 - An in-memory clink emulator (`MemoryClink`, `LinkDBService::in_memory`); the integration tests run every scenario on it and on a real clink, and `LINKS_CLIENT_REQUIRE_CLINK=1` fails instead of skipping when clink is missing.
 - Examples that run on temporary databases: `basic_linkdb`, `ilinks_api`, `recursive_links`, `menu_storage` and `auth_storage`.
 

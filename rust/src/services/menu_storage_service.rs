@@ -168,6 +168,21 @@ impl MenuEntry {
         }
         Value::Object(object)
     }
+
+    /// The entry as JSON like `getAllMenuItems` of the JavaScript package
+    /// returns it: [`MenuEntry::to_json`] with `_parentId`, which is `null`
+    /// for a root item.
+    pub fn to_flat_json(&self) -> Value {
+        let mut value = self.to_json();
+        if let Value::Object(object) = &mut value {
+            let parent = self
+                .parent_id
+                .as_ref()
+                .map_or(Value::Null, Reference::to_json);
+            object.insert("_parentId".to_string(), parent);
+        }
+        value
+    }
 }
 
 /// Counts reported by [`MenuStorageService::get_statistics`].
@@ -431,7 +446,7 @@ impl MenuStorageService {
                 }
                 continue;
             };
-            let Some(data) = self.load_item_data(&pending.item_id).await? else {
+            let Some(mut data) = self.load_item_data(&pending.item_id).await? else {
                 continue;
             };
             let index = nodes.len();
@@ -440,12 +455,14 @@ impl MenuStorageService {
                 None => top.push(index),
             }
             let is_ref = !visited.insert(pending.item_id.clone());
-            if !is_ref {
-                stack.extend(below(
-                    graph.children_of(&pending.item_id),
-                    &pending.item_id,
-                    Some(index),
-                ));
+            let children = graph.children_of(&pending.item_id);
+            if !is_ref && !children.is_empty() {
+                // The children in the database replace any stored `items`,
+                // as in the JavaScript package
+                if let Value::Object(fields) = &mut data {
+                    fields.remove("items");
+                }
+                stack.extend(below(children, &pending.item_id, Some(index)));
             }
             nodes.push((
                 MenuEntry {
@@ -477,7 +494,9 @@ impl MenuStorageService {
     }
 
     /// All menu items as a flat list: one entry per placement, so an item
-    /// with two parents is listed twice. Root items have no `parent_id`.
+    /// with two parents is listed twice. Root items have no `parent_id`;
+    /// [`MenuEntry::to_flat_json`] writes an entry as the JavaScript package
+    /// lists it.
     pub async fn get_all_menu_items(&self) -> Result<Vec<MenuEntry>, MenuStorageError> {
         let graph = self.read_menu_graph().await?;
         let mut entries = Vec::new();
@@ -646,6 +665,27 @@ mod tests {
                 "label": "Parent", "_linkId": "p", "_itemId": "p",
                 "items": [{ "label": "Child", "_linkId": 7, "_itemId": "c", "_ref": true }]
             })
+        );
+        // The flat list form adds the parent, null for a root item
+        let root = MenuEntry {
+            items: Vec::new(),
+            ..parent
+        };
+        assert_eq!(
+            root.to_flat_json(),
+            json!({ "label": "Parent", "_linkId": "p", "_itemId": "p", "_parentId": null })
+        );
+        let placed = MenuEntry {
+            data: json!({ "label": "Child" }),
+            item_id: "c".into(),
+            link_id: 7.into(),
+            parent_id: Some("p".into()),
+            is_ref: false,
+            items: Vec::new(),
+        };
+        assert_eq!(
+            placed.to_flat_json(),
+            json!({ "label": "Child", "_linkId": 7, "_itemId": "c", "_parentId": "p" })
         );
     }
 
