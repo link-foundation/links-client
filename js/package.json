@@ -36,5 +36,8 @@
     "@changesets/cli": "^2.29.7",
     "test-anywhere": "^0.7.0",
     "typescript": "^5.9.2"
+  },
+  "dependencies": {
+    "links-notation": "^0.32.0"
   }
 }

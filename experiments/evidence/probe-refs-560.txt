@@ -1,0 +1,79 @@
+clink 5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+## small addresses with auto-create, then update and delete by address
+$ clink () ((10 20)) --auto-create-missing-references --changes
+    () ((10: 10 10))
+    () ((19: 10 20))
+    () ((20: 20 20))
+    [exit 0]
+$ clink (((19: $s $t)) ((19: 30 40))) --auto-create-missing-references --changes
+    ((19: 10 20)) ((19: 30 40))
+    () ((30: 30 30))
+    () ((40: 40 40))
+    [exit 0]
+$ clink (((19: $s $t)) ()) --changes
+    ((19: 30 40)) ()
+    [exit 0]
+## quoted names that look like variables or contain quotes
+$ clink () (('$x': '$x' '$x')) --changes
+    () (($x: $x $x))
+    [exit 0]
+$ clink () (("a'b": "a'b" "a'b")) --changes
+    () (("a'b": "a'b" "a'b"))
+    [exit 0]
+## reading a name that does not exist (strict and auto-create)
+$ clink (((missing: $s $t)) ((missing: $s $t))) --changes
+    ((10: 10 10)) ((10: 10 10))
+    (($x: $x $x)) (($x: $x $x))
+    ((20: 20 20)) ((20: 20 20))
+    ((30: 30 30)) ((30: 30 30))
+    (("a'b": "a'b" "a'b")) (("a'b": "a'b" "a'b"))
+    ((40: 40 40)) ((40: 40 40))
+    [exit 0]
+$ clink (((missing: $s $t)) ((missing: $s $t))) --auto-create-missing-references --changes
+    ((10: 10 10)) ((10: 10 10))
+    (($x: $x $x)) (($x: $x $x))
+    ((20: 20 20)) ((20: 20 20))
+    ((30: 30 30)) ((30: 30 30))
+    (("a'b": "a'b" "a'b")) (("a'b": "a'b" "a'b"))
+    ((40: 40 40)) ((40: 40 40))
+    [exit 0]
+## restriction by name in the source position
+$ clink () ((type: type type) (menu-item: type menu-item) (home: menu-item home) (about: menu-item about)) --changes
+    () ((about: menu-item about))
+    () ((home: menu-item home))
+    () ((menu-item: type menu-item))
+    () ((type: type type))
+    [exit 0]
+$ clink ((($i: menu-item $t)) (($i: menu-item $t))) --changes
+    ((about: menu-item about)) ((about: menu-item about))
+    ((home: menu-item home)) ((home: menu-item home))
+    [exit 0]
+## create many links in one substitution, defined in any order
+$ clink () ((child: menu-item child) (child home) (home child)) --changes
+    () ((32: home child))
+    () ((33: child home))
+    () ((child: menu-item child))
+    [exit 0]
+## deleting a named link that a relation references
+$ clink (((home: $s $t)) ()) --changes
+    ((36: menu-item 36)) ()
+    ((32: 36 child)) ()
+    ((33: child 36)) ()
+    [exit 0]
+## final state
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    (10: 10 10)
+    ($x: $x $x)
+    (20: 20 20)
+    (30: 30 30)
+    (child: menu-item child)
+    (about: menu-item about)
+    (menu-item: type menu-item)
+    (type: type type)
+    ("a'b": "a'b" "a'b")
+    (40: 40 40)
+    [exit 0]
+## a large address in a fresh database (the old hash-derived ids were up to 10^9)
+$ clink () ((999999999 888888888)) --auto-create-missing-references --changes
+    Unhandled exception: System.OutOfMemoryException: Exception of type 'System.OutOfMemoryException' was thrown.
+    [exit 1]

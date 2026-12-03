@@ -1,0 +1,37 @@
+clink 5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+## seed: point (1: 1 1), (2: 2 2) and (3: 1 2)
+$ clink () ((1 2)) --auto-create-missing-references --changes
+    () ((1: 1 2))
+    () ((2: 2 2))
+    [exit 0]
+## 0 in the source position of a restriction
+$ clink ((($i: 0 $t)) (($i: 0 $t))) --changes
+    Error: Query error: Invalid reference to non-existent link '0' in restriction pattern. Link '0' does not exist and will not be created by this operation. Use --auto-create-missing-references to create missing references as point links.
+    [exit 1]
+## 0 in the index position of a restriction
+$ clink (((0: $s $t)) ((0: $s $t))) --changes
+    [exit 0]
+## 0 in a substitution without auto-create
+$ clink () ((1 0)) --changes
+    Error: Query error: Invalid reference to non-existent link '0' in substitution pattern. Link '0' does not exist and will not be created by this operation. Use --auto-create-missing-references to create missing references as point links.
+    [exit 1]
+## 0 in a substitution with auto-create
+$ clink () ((1 0)) --auto-create-missing-references --changes
+    Error: Query error: Cannot ensure unsupported link address 0. Only non-zero internal references in the supported range can be created.
+    [exit 1]
+## self-loop by name and a two-cycle
+$ clink () ((loop: loop loop)) --changes
+    () ((loop: loop loop))
+    [exit 0]
+$ clink () ((a: b a) (b: a b)) --changes
+    () ((a: b a))
+    () ((b: a b))
+    [exit 0]
+## structure view stops on revisits
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    (1: 1 2)
+    (2: 2 2)
+    (loop: loop loop)
+    (a: b a)
+    (b: a b)
+    [exit 0]

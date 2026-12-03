@@ -19,7 +19,7 @@ export function createMenuConfigLinkDBRoutes() {
       logger.info('Fetching menu configuration from link-cli database');
 
       // Get menu structure from link database
-      const menuStructure = await menuStorage.getMenuStructure(0); // 0 = root
+      const menuStructure = await menuStorage.getMenuStructure(); // root items
 
       if (!menuStructure || menuStructure.length === 0) {
         // Return null config if no menu exists yet
@@ -89,7 +89,7 @@ export function createMenuConfigLinkDBRoutes() {
       await menuStorage.clearAllMenus();
 
       // Store new menu structure in link database
-      await menuStorage.storeMenuStructure(menuData, 0);
+      await menuStorage.storeMenuStructure(menuData);
 
       const updatedAt = new Date().toISOString();
       logger.info('Menu configuration saved successfully to link-cli database');
@@ -177,7 +177,7 @@ export function createMenuConfigLinkDBRoutes() {
    */
   router.post('/menu/item', async (req, res, next) => {
     try {
-      const { item, parentId = 0 } = req.body;
+      const { item, parentId = null } = req.body;
 
       if (!item) {
         return res.status(400).json({
@@ -219,7 +219,14 @@ export function createMenuConfigLinkDBRoutes() {
         });
       }
 
-      await menuStorage.deleteMenuItem(parseInt(itemId));
+      const deleted = await menuStorage.deleteMenuItem(itemId);
+
+      if (!deleted) {
+        return res.status(404).json({
+          error: 'Menu item not found',
+          message: `${itemId} is not a menu item`
+        });
+      }
 
       logger.info({ itemId }, 'Menu item deleted successfully');
 

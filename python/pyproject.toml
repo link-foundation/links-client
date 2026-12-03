@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "links-client"
-version = "1.0.1"
+version = "2.0.0"
 description = "Python client library for link-cli (Links Theory database)"
 readme = "README.md"
 license = {text = "Unlicense"}
@@ -17,14 +17,14 @@ classifiers = [
     "Intended Audience :: Developers",
     "License :: Public Domain",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.8",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
-requires-python = ">=3.8"
-dependencies = []
+requires-python = ">=3.11"
+dependencies = [
+    "links-notation>=0.32.0",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -40,9 +40,13 @@ Issues = "https://github.com/link-foundation/links-client/issues"
 [tool.setuptools]
 packages = ["links_client", "links_client.api", "links_client.services", "links_client.utils"]
 
+[tool.setuptools.package-data]
+# Type markers, loaded by name at run time
+links_client = ["types.lino"]
+
 [tool.pytest.ini_options]
 addopts = '-m "not integration"'
-markers = ["integration: requires the external clink 2.2.2 binary (select with -m integration)"]
+markers = ["integration: requires the external clink 5.x binary (select with -m integration; skipped without clink unless LINKS_CLIENT_REQUIRE_CLINK=1)"]
 testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"

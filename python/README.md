@@ -6,53 +6,93 @@ Python client library for [link-cli](https://github.com/link-foundation/link-cli
 
 ### Prerequisites
 
-Install link-cli globally:
+Install link-cli 5.x (it runs on .NET 10):
+
 ```bash
-dotnet tool install --global clink --version 2.2.2
+dotnet tool install --global clink
 ```
 
-Use .NET 8 and clink 2.2.2. Later clink releases reject the implicit references
-used by the current client's creation queries.
+clink 2.x rewrites names that contain digits, so the client and its tests need
+clink 5.0 or later; CI uses 5.6.0. Python 3.11 or later is required.
 
 ### Package Installation
-
-```bash
-pip install -e .
-```
-
-Or install from the repository root:
 
 ```bash
 cd python
 pip install -e .
 ```
 
+## Data model
+
+References are **names** (`"home"`, `"user_42"`) or **addresses** (integers
+that clink assigned to anonymous links); the name `"1"` and the address `1`
+are different references. clink output is parsed with
+[links-notation](https://github.com/link-foundation/links-notation). Type
+markers such as `menu-item` and `user` are data in
+[`links_client/types.lino`](links_client/types.lino), loaded into the database
+before the services write; pass `types_path=` to use another file. Self-loops
+and cycles are legal data, and every traversal follows each link once.
+
+See [DATA_MODEL.md](../DATA_MODEL.md) for the full model and the clink
+behaviour the client relies on.
+
 ## Usage
 
 ### Basic Usage
 
 ```python
-from links_client import LinkDBService
+from links_client import LinkDBService, format_link
 
-db = LinkDBService('/path/to/database.links')
+db = LinkDBService("/path/to/database.links")
 
-# Create a link
-link = db.create_link(100, 200)
-print(link)  # {'id': 1, 'source': 100, 'target': 200}
+db.ensure_types()                        # (type: type type) (menu-item: type menu-item) ...
+db.create_instance("menu-item", "home")  # {'id': 'home', 'source': 'menu-item', 'target': 'home'}
+db.create_instance("menu-item", "about")
+link = db.create_link("about", "home")   # {'id': 9, 'source': 'about', 'target': 'home'}
+db.create_link("home", "home")           # a self-loop is fine
 
-# Read all links
-links = db.read_all_links()
+print([format_link(link) for link in db.find_links(target="home")])
+db.update_link(link["id"], "home", "about")
 
-# Delete a link
-db.delete_link(1)
+# Deleting a link also deletes every link that refers to it
+db.delete_link("home")
 ```
+
+`create_named_link(name, source, target)` creates `(name: source target)` and
+`create_links([...])` creates several links in one clink call, so names
+defined in the batch may refer to each other. Requests that clink would turn
+into a silent rename or merge (a second name for an existing pair, an address
+that does not exist) are refused with `ValueError`.
+
+### ILinks and RecursiveLinks
+
+```python
+from links_client import ILinks, RecursiveLinks
+
+links = ILinks("/path/to/database.links")
+constants = links.get_constants()        # ANY is the variable "$any", NULL is address 0
+links.create(["alice", "alice", "alice"])
+links.create(["bob", "bob", "bob"])
+address = links.create(["alice", "bob"])
+links.count(["alice", constants.ANY])    # 2
+
+recursive = RecursiveLinks("/path/to/database.links")
+recursive.create_from_nested_dict({"colors": ["red", "green", "blue"]})
+recursive.read_sequence("colors")        # ['red', 'green', 'blue']
+recursive.read_as_nested("colors")       # ['red', 'green', 'blue']
+```
+
+Lists with two elements become doublets; longer lists become explicit
+sequences `(colors: sequence colors)`, `(colors.1: colors red)`,
+`(colors.2: colors.1 green)`, `(colors.3: colors.2 blue)`.
 
 ### Menu Storage
 
 ```python
 from links_client import MenuStorageService
 
-menu_storage = MenuStorageService()
+menu_storage = MenuStorageService(db_path="/path/to/menu.links",
+                                  data_dir="/path/to/menu-items")
 
 menu = [
     {
@@ -65,41 +105,45 @@ menu = [
     }
 ]
 
-menu_storage.store_menu_structure(menu, 0)
-retrieved_menu = menu_storage.get_menu_structure(0)
+dashboard, = menu_storage.store_menu_structure(menu)  # ['menu-item-…']
+retrieved_menu = menu_storage.get_menu_structure()
 ```
+
+Each item is `(menu-item-<hash>: menu-item menu-item-<hash>)` with its fields
+in `<data_dir>/<name>.json`, and `(child parent)` places it under a parent. An
+item may have several parents or be part of a cycle: `get_menu_structure()`
+lists a repeated item with `_ref: True` and does not expand it again, and
+`delete_menu_item()` removes everything below an item once.
 
 ### Authentication Storage
 
 ```python
 from links_client import AuthStorageService
 
-auth_storage = AuthStorageService()
+auth_storage = AuthStorageService(data_dir="/path/to/auth-data")
 
-# Create user
+# Create user: (user_<n>: user user_<n>)
 user = auth_storage.create_user({
     "username": "alice",
     "email": "alice@example.com"
 })
 
-# Set password
-auth_storage.set_password(user['userId'], {
+# Set password: (pwd_<n>: password pwd_<n>) and (pwd_<n> user_<n>)
+auth_storage.set_password(user["userId"], {
     "hash": "hashed_password",
     "salt": "random_salt"
 })
 ```
 
-## API
-
-For detailed API documentation, see the docs/ directory.
-
 ## Examples
 
-See examples in the examples/ directory:
+The examples in [examples/](examples/) use a temporary database and need clink:
 
-- `basic_usage.py` - Basic clink integration tests
-- `menu_storage_example.py` - Menu storage demonstration
-- `auth_storage_example.py` - Authentication storage demonstration
+- `basic_linkdb_example.py` - type markers, named instances, a self-loop, updates and cascading deletes
+- `ilinks_api_example.py` - the flat ILinks API with `ANY` and `NULL`
+- `recursive_links_example.py` - nested values, sequences and cyclic links
+- `menu_storage_example.py` - a menu with an item under two parents and a cycle
+- `auth_storage_example.py` - users, tokens and passwords
 
 ## Testing
 
@@ -110,23 +154,27 @@ pip install -e ".[dev]"
 pytest
 ```
 
-Tests that launch clink are marked `integration` and excluded by default.
-Install clink as described above, then select them explicitly:
+Unit tests run against an in-memory emulator of clink 5.x
+(`tests/fake_clink.py`) and reject unmocked subprocess calls. Tests marked
+`integration` run the same scenarios against a real clink in temporary
+databases; they are excluded by default and skipped when clink 5.x is not
+installed:
 
 ```bash
 pytest -m integration
 ```
 
-To run both groups: `pytest -m ""`. Explicit integration runs fail if clink is
-missing or has an incompatible version. Each test uses its own temporary database;
-unit tests reject unmocked subprocess calls. CI runs unit tests before installing
-clink, then runs every integration test with the pinned binary.
+To run both groups: `pytest -m ""`. Set `LINKS_CLIENT_REQUIRE_CLINK=1` to fail
+instead of skipping when clink is missing or older than 5.0, as CI does. CI
+runs unit tests before installing clink, then runs every integration test with
+clink 5.6.0.
 
 ## PyPI releases
 
 The `Python CI/CD` workflow tests and builds the package on pull requests. It also
 installs the wheel into a fresh environment and checks every public import.
-Version 1.0.1 is the next release after the existing PyPI 1.0.0 bootstrap upload.
+Version 2.0.0 (name-first references, see DATA_MODEL.md) is the next release after the
+existing PyPI 1.0.0 bootstrap upload.
 
 All release jobs use `pypa/gh-action-pypi-publish` with `id-token: write`, without
 a PyPI password or API token. On `main`, pushing a new package version triggers

@@ -1,0 +1,26 @@
+clink 5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+$ clink () ((type: type type) (menu-item: type menu-item) (home: menu-item home)) --changes
+    () ((type: type type))
+    () ((menu-item: type menu-item))
+    () ((home: menu-item home))
+    [exit 0]
+## read a missing name
+$ clink (((missing: $s $t)) ((missing: $s $t))) --changes
+    ((type: type type)) ((type: type type))
+    ((menu-item: type menu-item)) ((menu-item: type menu-item))
+    ((home: menu-item home)) ((home: menu-item home))
+    [exit 0]
+## a missing name in the source position
+$ clink ((($i: missing $t)) (($i: missing $t))) --changes
+    Error: Query error: Invalid reference to non-existent link 'missing' in restriction pattern. Link 'missing' does not exist and will not be created by this operation. Use --auto-create-missing-references to create missing references as point links.
+    [exit 1]
+## delete a missing name
+$ clink (((missing: $s $t)) ()) --changes
+    Error: Query error: Invalid reference to non-existent link 'missing' in restriction pattern. Link 'missing' does not exist and will not be created by this operation. Use --auto-create-missing-references to create missing references as point links.
+    [exit 1]
+## what is left
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    (type: type type)
+    (menu-item: type menu-item)
+    (home: menu-item home)
+    [exit 0]

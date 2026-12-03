@@ -1,335 +1,431 @@
 # Universal Recursive API Documentation
 
-This document describes the universal recursive API implemented in the Links Client library, compatible with the [Platform.Data ILinks interface](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs).
+This document describes the two generic APIs of links-client: `ILinks`, modelled
+on the [Platform.Data ILinks interface](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs),
+and `RecursiveLinks`, which stores nested arrays and objects. The examples are
+in JavaScript and Python. The Rust crate has both APIs as well; see
+[rust/README.md](rust/README.md).
 
 ## Overview
 
-The Links Client now provides two complementary APIs for working with Links databases:
+1. **ILinks (flat API)**: `count`, `each`, `create`, `update` and `delete`,
+   one link at a time
+2. **RecursiveLinks (recursive API)**: converts nested arrays and objects to
+   links, sequences and links notation, and back
 
-1. **ILinks (Flat API)** - Universal flat Turing complete API for Links
-2. **RecursiveLinks (Recursive API)** - Recursive wrapper supporting nested structures
+Both store data in [clink](https://github.com/link-foundation/link-cli) 5.x as
+described in [DATA_MODEL.md](DATA_MODEL.md).
 
-These APIs are available in both JavaScript and Python implementations.
+## References
+
+A link is a doublet `(id: source target)`. Each part is a reference:
+
+- a **name** (string), such as `alice` or `colors`
+- an **address** (positive integer) that clink assigns to an anonymous link
+
+The name `'1'` and the address `1` are different references. Names that start
+with `$` cannot be stored, because clink reads them as variables.
+
+## Constants
+
+| JavaScript | Python | Value | Meaning |
+| --- | --- | --- | --- |
+| `Null` | `LinkConstants.NULL` | `0` | No link. clink never stores it, so a restriction that contains it matches nothing. |
+| `Any` | `LinkConstants.ANY` | `'$any'` | A variable that matches any reference. Every string that starts with `$` is a variable. |
+| `Continue` | `LinkConstants.CONTINUE` | | Returned by an `each` handler to go on |
+| `Break` | `LinkConstants.BREAK` | | Returned by an `each` handler to stop |
+
+```javascript
+// JavaScript
+const { Null, Any, Continue, Break } = links.getConstants();
+```
+
+```python
+# Python
+from links_client import LinkConstants
+```
 
 ## ILinks - Flat API
 
-The ILinks interface provides a flat API that works with a single link at a time. It is compatible with the C# ILinks interface from Platform.Data.
+```javascript
+// JavaScript
+import { ILinks } from '@link-foundation/links-client';
+
+const links = new ILinks('/path/to/my.links');
+```
+
+```python
+# Python
+from links_client import ILinks
+
+links = ILinks('/path/to/my.links')
+```
+
+The constructor takes the database path and the `LinkDBService` options. Pass
+`{ linkDB }` (JavaScript) or `link_db=` (Python) to use an existing
+`LinkDBService`.
+
+### Restrictions
+
+A restriction selects links:
+
+- `[id]`: the link with this name or address
+- `[source, target]`: links with this source and target
+- `[id, source, target]`: all three
+
+Each element is a reference or a variable such as `Any`. `null` (`None`) or an
+empty array selects every link. Values are compared exactly.
 
 ### Core Methods
+
+The examples below run in order on an empty database.
+
+#### `create(substitution, handler = null)`
+
+Creates a link and returns its name or address.
+
+- `[source, target]`: an anonymous link; clink assigns the address.
+- `[id, source, target]`: a named link `(id: source target)` when `id` is a
+  name. `Any`, `Null` or `null` as the id means an anonymous link. An address
+  cannot be given as the id, because clink assigns addresses itself.
+
+Doublets are unique, so an anonymous create of a pair that already exists
+returns the existing link. A named create returns the existing link if it is
+already stored with the same pair, and throws if the name is used with another
+pair or the pair belongs to another link. The handler is called with
+`{ before: null, after: link }`.
+
+```javascript
+// JavaScript
+await links.create(['alice', 'alice', 'alice']);  // 'alice', the point (alice: alice alice)
+await links.create(['bob', 'bob', 'bob']);        // 'bob'
+const knows = await links.create(['alice', 'bob']); // 3, the link (3: alice bob)
+```
+
+```python
+# Python
+links.create(['alice', 'alice', 'alice'])  # 'alice'
+links.create(['bob', 'bob', 'bob'])        # 'bob'
+knows = links.create(['alice', 'bob'])     # 3
+```
 
 #### `count(restriction = null)`
 
 Returns the number of links matching the restriction.
 
-**Parameters:**
-- `restriction` (Array|null): Filter array `[id]`, `[source, target]`, or `[id, source, target]`. Use `0` for "any" value.
-
-**Returns:** Number of matching links
-
-**Example:**
 ```javascript
 // JavaScript
-const totalCount = await links.count(); // All links
-const countWithSource = await links.count([5, 0]); // Links with source=5
+await links.count();                // 3
+await links.count(['alice', Any]);  // 2: (alice: alice alice) and (3: alice bob)
+await links.count([knows]);         // 1
+await links.count([Null]);          // 0
 ```
 
 ```python
 # Python
-total_count = links.count()  # All links
-count_with_source = links.count([5, 0])  # Links with source=5
+links.count()                                # 3
+links.count(['alice', LinkConstants.ANY])    # 2
+links.count([LinkConstants.NULL])            # 0
 ```
 
 #### `each(restriction = null, handler = null)`
 
-Iterates through links matching restriction, calling handler for each.
+Calls the handler with each matching link. The handler returns `Continue` or
+`Break`. Returns `Continue` if every link was visited, `Break` if the handler
+stopped.
 
-**Parameters:**
-- `restriction` (Array|null): Filter array
-- `handler` (Function|null): Callback `function(link)` that returns `Continue` or `Break`
-
-**Returns:** `Continue` if completed, `Break` if interrupted
-
-**Example:**
 ```javascript
 // JavaScript
-await links.each(null, (link) => {
-  console.log(`Link ${link.id}: ${link.source} -> ${link.target}`);
-  return links.constants.Continue;
+await links.each([Any, 'bob'], (link) => {
+  console.log(link);
+  // { id: 'bob', source: 'bob', target: 'bob' }
+  // { id: 3, source: 'alice', target: 'bob' }
+  return Continue;
 });
 ```
 
 ```python
 # Python
 def handler(link):
-    print(f"Link {link['id']}: {link['source']} -> {link['target']}")
+    print(link)
     return LinkConstants.CONTINUE
 
-links.each(None, handler)
-```
-
-#### `create(substitution, handler = null)`
-
-Creates a new link.
-
-**Parameters:**
-- `substitution` (Array): `[source, target]` or `[id, source, target]`
-- `handler` (Function|null): Callback for change notifications
-
-**Returns:** Created link ID
-
-**Example:**
-```javascript
-// JavaScript
-const linkId = await links.create([1, 2]);
-```
-
-```python
-# Python
-link_id = links.create([1, 2])
+links.each([LinkConstants.ANY, 'bob'], handler)
 ```
 
 #### `update(restriction, substitution, handler = null)`
 
-Updates existing links matching restriction.
+Updates the **first** link that matches the restriction and returns its name
+or address. The substitution is `[source, target]` or `[id, source, target]`.
+An update keeps the id, so the id in the substitution must be `Any`, `Null` or
+the same id. The handler is called with `{ before, after }`.
 
-**Parameters:**
-- `restriction` (Array): Filter to select links to update
-- `substitution` (Array): New values `[source, target]`
-- `handler` (Function|null): Callback for change notifications
+If another link already has the new pair, clink merges the two links and the
+surviving link is returned.
 
-**Returns:** Updated link ID
-
-**Example:**
 ```javascript
 // JavaScript
-await links.update([linkId, 0, 0], [10, 20]);
+await links.update([knows], ['bob', 'alice'], ({ before, after }) => {
+  // before: { id: 3, source: 'alice', target: 'bob' }
+  // after:  { id: 3, source: 'bob', target: 'alice' }
+});
+await links.update([knows, Any, Any], [Any, 'alice', 'bob']); // 3
 ```
 
 ```python
 # Python
-links.update([link_id, 0, 0], [10, 20])
+links.update([knows], ['bob', 'alice'])                                   # 3
+links.update([knows, LinkConstants.ANY, LinkConstants.ANY],
+             [LinkConstants.ANY, 'alice', 'bob'])                         # 3
 ```
 
 #### `delete(restriction, handler = null)`
 
-Deletes links matching restriction.
+Deletes the **first** link that matches the restriction and returns its name
+or address. clink also deletes every link that refers to it. The handler is
+called with `{ before: link, after: null }`.
 
-**Parameters:**
-- `restriction` (Array): Filter to select links to delete
-- `handler` (Function|null): Callback for change notifications
-
-**Returns:** Deleted link ID
-
-**Example:**
 ```javascript
 // JavaScript
-await links.delete([linkId, 0, 0]);
+await links.delete([knows]); // 3
 ```
 
 ```python
 # Python
-links.delete([link_id, 0, 0])
+links.delete([knows])  # 3
 ```
+
+Without a restriction, `update` and `delete` throw
+`Restriction required for update` (or `delete`). When nothing matches, they
+throw `No links found matching restriction`.
 
 ## RecursiveLinks - Recursive API
 
-The RecursiveLinks API provides a higher-level interface for working with nested structures, converting between JavaScript/Python data structures and Links notation.
-
-### Notation Conversions
-
-#### Nested Arrays ↔ Links Notation
-
-JavaScript/Python nested arrays are converted to Links notation:
-
 ```javascript
 // JavaScript
-[[1, 2], [3, 4]]  ↔  "((1 2) (3 4))"
+import { RecursiveLinks } from '@link-foundation/links-client';
+
+const recursiveLinks = new RecursiveLinks('/path/to/nested.links');
 ```
 
 ```python
 # Python
-[[1, 2], [3, 4]]  ↔  "((1 2) (3 4))"
+from links_client import RecursiveLinks
+
+recursive_links = RecursiveLinks('/path/to/nested.links')
 ```
 
-#### Nested Objects/Dicts with References ↔ Links Notation
+### How Nested Data Is Stored
 
-Objects/dictionaries with named references are converted to Links notation with labels:
+- Numbers are addresses and strings are names. An address must already exist;
+  a missing name is created as a point, such as `(red: red red)`.
+- An array with two elements is a doublet `(source target)`.
+- Any other array is a **sequence**. Object keys name the links.
 
-```javascript
-// JavaScript
-{ "1": [1, { "2": [5, 6] }, 3, 4] }  ↔  "(1: 1 (2: 5 6) 3 4)"
+A sequence is an instance of the `sequence` type marker, with one named link
+per element, each pointing at the previous one:
+
+```
+(colors: sequence colors)    the sequence
+(colors.1: colors red)       element 1
+(colors.2: colors.1 green)   element 2 follows element 1
+(colors.3: colors.2 blue)    element 3 follows element 2
 ```
 
-```python
-# Python
-{ "1": [1, { "2": [5, 6] }, 3, 4] }  ↔  "(1: 1 (2: 5 6) 3 4)"
-```
+A sequence without a key gets a name derived from its content, such as
+`seq-128966d2812f`. links-client 1.x stored longer arrays as chains of
+anonymous doublets; that form is no longer written or read.
 
 ### Core Methods
 
-#### `createFromNestedArray(nestedArray)` / `createFromNestedList(nestedList)`
+The examples below run in order on an empty database.
 
-Creates links from nested array/list structure.
+#### `createFromNestedArray(nestedArray)` / `create_from_nested_list(nested_list)`
 
-**Example:**
+Stores each item of the array (each must be an array with at least two
+elements) and returns their references: addresses for doublets, names for
+sequences.
+
 ```javascript
 // JavaScript
-const linkIds = await recursiveLinks.createFromNestedArray([[1, 2], [3, 4]]);
+await recursiveLinks.createFromNestedArray([['red', 'green'], ['green', 'blue']]);
+// [3, 5]
 ```
 
 ```python
 # Python
-link_ids = recursive_links.create_from_nested_list([[1, 2], [3, 4]])
+recursive_links.create_from_nested_list([['red', 'green'], ['green', 'blue']])
+# [3, 5]
 ```
 
-#### `createFromNestedObject(nestedObject)` / `createFromNestedDict(nestedDict)`
+#### `createFromNestedObject(nestedObject)` / `create_from_nested_dict(nested_dict)`
 
-Creates links from nested object/dict with references.
+Stores each entry as a link named after its key and returns a map from the
+keys to the created names. A nested object inside an array adds one element
+per entry.
 
-**Example:**
 ```javascript
 // JavaScript
-const refMap = await recursiveLinks.createFromNestedObject({
-  "1": [1, { "2": [5, 6] }, 3, 4]
+await recursiveLinks.createFromNestedObject({
+  colors: ['red', 'green', 'blue'],  // sequence colors
+  pair: ['red', 'blue']              // doublet (pair: red blue)
 });
+// { colors: 'colors', pair: 'pair' }
+
+await recursiveLinks.createFromNestedObject({
+  palette: ['black', { warm: ['red', 'orange'] }, 'white']
+});
+// { warm: 'warm', palette: 'palette' }
 ```
 
 ```python
 # Python
-ref_map = recursive_links.create_from_nested_dict({
-  "1": [1, { "2": [5, 6] }, 3, 4]
+recursive_links.create_from_nested_dict({
+    'colors': ['red', 'green', 'blue'],
+    'pair': ['red', 'blue'],
 })
+# {'colors': 'colors', 'pair': 'pair'}
 ```
 
-#### `readAsNestedArray(restriction)` / `readAsNestedList(restriction)`
+#### `createSequence(elements, name = null)` / `create_sequence(elements, name=None)`
 
-Reads links and converts to nested array/list structure.
+Stores the references as a sequence and returns its name. Storing the same
+sequence again is a no-op; a name that already holds other elements is an
+error, and so is an empty array.
 
-**Example:**
 ```javascript
 // JavaScript
-const nestedArray = await recursiveLinks.readAsNestedArray();
+await recursiveLinks.createSequence(['red', 'white', 'blue'], 'flag'); // 'flag'
 ```
 
 ```python
 # Python
-nested_list = recursive_links.read_as_nested_list()
+recursive_links.create_sequence(['red', 'white', 'blue'], 'flag')  # 'flag'
+```
+
+#### `readSequence(name)` / `read_sequence(name)`
+
+Returns the elements of a sequence, or `null` (`None`) if the name is not a
+sequence.
+
+```javascript
+// JavaScript
+await recursiveLinks.readSequence('colors'); // ['red', 'green', 'blue']
+await recursiveLinks.readSequence('pair');   // null
+```
+
+```python
+# Python
+recursive_links.read_sequence('colors')  # ['red', 'green', 'blue']
+```
+
+#### `readAsNested(reference)` / `read_as_nested(reference)`
+
+Expands a reference: a sequence becomes the array of its elements, a doublet
+`[source, target]`, and a point or an unknown reference stays a reference.
+Each link is expanded once: a reference that occurs inside its own expansion
+(a cycle) is returned as the reference itself, and any other repeat is the
+same value as its first expansion, so shared structure is read in linear time.
+
+```javascript
+// JavaScript
+await recursiveLinks.readAsNested('colors');  // ['red', 'green', 'blue']
+await recursiveLinks.readAsNested('pair');    // ['red', 'blue']
+await recursiveLinks.readAsNested('palette'); // ['black', ['red', 'orange'], 'white']
+await recursiveLinks.readAsNested('red');     // 'red'
+```
+
+```python
+# Python
+recursive_links.read_as_nested('palette')  # ['black', ['red', 'orange'], 'white']
+```
+
+#### `readAsNestedArray(restriction)` / `read_as_nested_list(restriction)`
+
+Returns `[source, target]` for every link that matches an ILinks restriction.
+
+```javascript
+// JavaScript
+const { Any } = recursiveLinks.getLinks().getConstants();
+await recursiveLinks.readAsNestedArray(['red', Any]);
+// [['red', 'red'], ['red', 'green'], ['red', 'blue'], ['red', 'orange']]
+```
+
+```python
+# Python
+recursive_links.read_as_nested_list(['red', LinkConstants.ANY])
+# [['red', 'red'], ['red', 'green'], ['red', 'blue'], ['red', 'orange']]
 ```
 
 #### `toLinksNotation(input)` / `to_links_notation(input_data)`
 
-**Universal function** that converts nested arrays/lists OR objects/dicts to Links notation string.
+Converts nested arrays or objects to a links notation string without touching
+the database. Names made only of digits are quoted so they are not read back
+as addresses.
 
-**Examples:**
-
-Arrays/lists:
 ```javascript
 // JavaScript
-const notation = recursiveLinks.toLinksNotation([[1, 2], [3, 4]]);
-// Returns: "((1 2) (3 4))"
+recursiveLinks.toLinksNotation([['a', 'b'], ['c', 'd']]);
+// "((a b) (c d))"
+recursiveLinks.toLinksNotation([[1, 2], [3, 4]]);
+// "((1 2) (3 4))"    (addresses)
+recursiveLinks.toLinksNotation({ colors: ['red', 'green', 'blue'] });
+// "((colors: red green blue))"
+recursiveLinks.toLinksNotation({ '1': [1, { '2': [5, 6] }, 3, 4] });
+// "(('1': 1 ('2': 5 6) 3 4))"
 ```
 
 ```python
 # Python
-notation = recursive_links.to_links_notation([[1, 2], [3, 4]])
-# Returns: "((1 2) (3 4))"
+recursive_links.to_links_notation({'colors': ['red', 'green', 'blue']})
+# "((colors: red green blue))"
+recursive_links.to_links_notation({'1': [1, {'2': [5, 6]}, 3, 4]})
+# "(('1': 1 ('2': 5 6) 3 4))"
 ```
 
-Objects/dicts with references:
+#### `parseLinksNotation(notation)` / `parse_links_notation(notation)`
+
+Parses a links notation string. Unquoted digits become addresses (numbers);
+everything else becomes a name (string).
+
 ```javascript
 // JavaScript
-const notation = recursiveLinks.toLinksNotation({
-  "1": [1, { "2": [5, 6] }, 3, 4]
-});
-// Returns: "(1: 1 (2: 5 6) 3 4)"
+recursiveLinks.parseLinksNotation('((1 2) (3 4))');
+// [[1, 2], [3, 4]]
+recursiveLinks.parseLinksNotation('((colors: red green blue))');
+// [{ colors: ['red', 'green', 'blue'] }]
+recursiveLinks.parseLinksNotation("(('1': 1 ('2': 5 6) 3 4))");
+// [{ '1': [1, { '2': [5, 6] }, 3, 4] }]
 ```
 
 ```python
 # Python
-notation = recursive_links.to_links_notation({
-  "1": [1, { "2": [5, 6] }, 3, 4]
-})
-# Returns: "(1: 1 (2: 5 6) 3 4)"
-```
-
-#### `parseLinksNotation(notation)`
-
-Parses Links notation string to nested array/list.
-
-**Example:**
-```javascript
-// JavaScript
-const parsed = recursiveLinks.parseLinksNotation("((1 2) (3 4))");
-// Returns: [[1, 2], [3, 4]]
-```
-
-```python
-# Python
-parsed = recursive_links.parse_links_notation("((1 2) (3 4))")
-# Returns: [[1, 2], [3, 4]]
-```
-
-## Usage Examples
-
-### JavaScript
-
-```javascript
-import { ILinks, RecursiveLinks } from '@link-foundation/links-client';
-
-// Using flat ILinks API
-const links = new ILinks('./data/my.links');
-const linkId = await links.create([1, 2]);
-const count = await links.count();
-
-// Using recursive API
-const recursiveLinks = new RecursiveLinks('./data/my.links');
-const linkIds = await recursiveLinks.createFromNestedArray([[1, 2], [3, 4]]);
-const notation = recursiveLinks.toLinksNotation([[1, 2], [3, 4]]);
-```
-
-### Python
-
-```python
-from links_client import ILinks, RecursiveLinks
-
-# Using flat ILinks API
-links = ILinks("./data/my.links")
-link_id = links.create([1, 2])
-count = links.count()
-
-# Using recursive API
-recursive_links = RecursiveLinks("./data/my.links")
-link_ids = recursive_links.create_from_nested_list([[1, 2], [3, 4]])
-notation = recursive_links.to_links_notation([[1, 2], [3, 4]])
+recursive_links.parse_links_notation("(('1': 1 ('2': 5 6) 3 4))")
+# [{'1': [1, {'2': [5, 6]}, 3, 4]}]
 ```
 
 ## Integration
 
-Both APIs work with the same underlying database, so you can use them interchangeably:
+`RecursiveLinks` stores its data through an `ILinks` instance on the same
+database:
 
 ```javascript
 // JavaScript
-const recursiveLinks = new RecursiveLinks('./data/my.links');
-await recursiveLinks.createFromNestedArray([[1, 2]]);
-
-// Access underlying ILinks
 const ilinks = recursiveLinks.getLinks();
-const count = await ilinks.count(); // Will include the links created above
+const count = await ilinks.count(); // includes the links created above
 ```
 
 ```python
 # Python
-recursive_links = RecursiveLinks("./data/my.links")
-recursive_links.create_from_nested_list([[1, 2]])
-
-# Access underlying ILinks
 ilinks = recursive_links.get_links()
-count = ilinks.count()  # Will include the links created above
+count = ilinks.count()  # includes the links created above
 ```
 
-## Testing
+Storing a sequence also writes the type markers (from `js/src/types.lino` or
+`python/links_client/types.lino`; the `sequence` marker is needed), so the
+count includes them.
 
-Run tests for the new APIs:
+## Testing
 
 ```bash
 # JavaScript
@@ -338,26 +434,29 @@ npm test
 
 # Python
 cd python
-python -m unittest discover tests
+pytest                   # tests that do not need clink
+pytest -m integration    # tests that need clink 5.x
 ```
+
+Tests that need clink are skipped with a warning when it is not installed.
+`LINKS_CLIENT_REQUIRE_CLINK=1` makes a missing or older clink fail the run.
 
 ## Examples
 
-See the `examples` directory for complete working examples:
-
-- `js/examples/ilinks-api-example.js` - ILinks flat API example
-- `js/examples/recursive-links-example.js` - RecursiveLinks API example
-- `python/examples/ilinks_api_example.py` - ILinks flat API example
-- `python/examples/recursive_links_example.py` - RecursiveLinks API example
+- `js/examples/ilinks-api-example.js`: ILinks
+- `js/examples/recursive-links-example.js`: RecursiveLinks
+- `python/examples/ilinks_api_example.py`: ILinks
+- `python/examples/recursive_links_example.py`: RecursiveLinks
 
 ## Compatibility
 
-This implementation is designed to be fully compatible with:
-- [Platform.Data ILinks interface](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs)
-- Links Notation format used across the Links Platform ecosystem
-- Associative projects in the Links Foundation
+The method names and the restriction forms follow the
+[Platform.Data ILinks interface](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs).
+Unlike Platform.Data, `Any` is the variable `$any` rather than `0`, and
+references can be names.
 
 ## References
 
-- [Platform.Data ILinks.cs](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs) - C# reference implementation
-- [Links Notation](https://github.com/linksplatform) - Links Platform project documentation
+- [Platform.Data ILinks.cs](https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs): C# reference interface
+- [Links Notation](https://github.com/link-foundation/links-notation)
+- [DATA_MODEL.md](DATA_MODEL.md)

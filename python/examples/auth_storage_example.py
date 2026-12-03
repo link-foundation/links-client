@@ -1,60 +1,72 @@
 #!/usr/bin/env python3
-"""Example usage of AuthStorageService"""
+"""AuthStorageService: users, tokens and passwords as named links.
+
+Each entity is an instance of a marker from types.lino, such as
+``(user_…: user user_…)``, and ``(token_… user_…)`` says who owns a token.
+
+Needs clink 5.x. The database and data files live in a temporary directory.
+"""
 
 import sys
+import tempfile
 from pathlib import Path
 
-# Add parent directory to path to import links_client
+# Import links_client from this checkout
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from links_client import AuthStorageService
+from links_client import AuthStorageService, format_link
+
+
+def show(links):
+    return " ".join(format_link(link) for link in links)
 
 
 def main():
-    """Demonstrate AuthStorageService usage"""
-    auth_storage = AuthStorageService()
+    print("=== AuthStorageService Example ===\n")
 
-    # Create a user
-    print("Creating user...")
-    user = auth_storage.create_user({
-        "username": "alice",
-        "email": "alice@example.com"
-    })
-    print(f"Created user: {user}")
+    with tempfile.TemporaryDirectory(prefix="links-client-auth-") as directory:
+        auth_storage = AuthStorageService(data_dir=directory)
 
-    user_id = user['userId']
+        print("1. Creating a user...")
+        user = auth_storage.create_user({
+            "username": "alice",
+            "email": "alice@example.com",
+            "profile": {"firstName": "Alice", "lastName": "Smith"},
+        })
+        print(f"   {user['userId']} ({user['username']})\n")
 
-    # Set password
-    print("\nSetting password...")
-    password = auth_storage.set_password(user_id, {
-        "hash": "hashed_password_here",
-        "salt": "random_salt_here"
-    })
-    print(f"Password set: {password['passwordId']}")
+        print("2. Setting a password...")
+        password = auth_storage.set_password(user["userId"], {
+            "hash": "hashed_password_here",
+            "salt": "random_salt_here",
+            "algorithm": "pbkdf2-sha512",
+            "iterations": 100000,
+        })
+        print(f"   {password['passwordId']}\n")
 
-    # Create a token
-    print("\nCreating token...")
-    token = auth_storage.create_token(user_id, {
-        "apiKey": "api_key_12345",
-        "permissions": ["read", "write"]
-    })
-    print(f"Created token: {token}")
+        print("3. Creating an API token...")
+        token = auth_storage.create_token(user["userId"], {
+            "apiKey": "api_key_12345",
+            "permissions": ["read", "write"],
+        })
+        print(f"   {token['tokenId']}\n")
 
-    # Get user
-    print("\nRetrieving user...")
-    retrieved_user = auth_storage.get_user(user_id)
-    print(f"Retrieved user: {retrieved_user}")
+        print("4. Finding the user by the API key...")
+        owner = auth_storage.find_token_by_api_key("api_key_12345")
+        print(f"   {owner['userId']}\n")
 
-    # Get statistics
-    print("\nGetting statistics...")
-    stats = auth_storage.get_statistics()
-    print(f"Statistics: {stats}")
+        print("5. Stored links:")
+        for link in auth_storage.link_db.read_all_links():
+            print(f"   {format_link(link)}")
 
-    # Cleanup
-    print("\nCleaning up...")
-    auth_storage.clear_all_auth_data()
-    print("Done!")
+        print("\n6. Statistics:", auth_storage.get_statistics())
+
+        print("\n7. Deleting the user deletes its token and password links too...")
+        auth_storage.delete_user(user["userId"])
+        print(f"   Links left: {show(auth_storage.link_db.read_all_links())}")
+
+        print("\nExample completed successfully!")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

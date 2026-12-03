@@ -1,0 +1,19 @@
+# Type markers used by links-client, loaded into the database at start-up.
+#
+# The seed follows the meta-ontology kernel bootstrap
+# (networks/kernel/bootstrap.lino): `type` is the self-referential type of
+# types, and every other marker is an instance of `type` written as
+# `name: type name`. Instances of a marker are written the same way, for
+# example `home: menu-item home` or `user_42: user user_42`.
+#
+# Each entry must be a doublet `name: source target`. Edit this file (or pass
+# another file with the `typesPath` option in JavaScript, `types_path` in
+# Python or `LinkDBService::with_types_file` in Rust) to rename or add
+# markers; the services look the markers up by name and never by number.
+
+type: type type
+menu-item: type menu-item
+user: type user
+token: type token
+password: type password
+sequence: type sequence

@@ -1,266 +1,192 @@
-// Test file for ILinks flat API
-import { describe, it, before, after } from 'test-anywhere';
-import assert from 'node:assert';
-import ILinks from '../src/api/ilinks.js';
-import LinkDBService from '../src/services/link-db-service.js';
-import fs from 'fs';
-import path from 'path';
+/**
+ * ILinks tests (issue #28): the Platform.Data-style flat API over name-first
+ * links. `Null` is address 0 ("no link") and `Any` is a clink variable.
+ *
+ * Most tests run against the clink emulator; the last suite repeats the main
+ * flow against a real clink 5.x when it is installed.
+ */
 
-// Test database path
-const TEST_DB_PATH = path.join(process.cwd(), 'data', 'test-ilinks.links');
+import { describe, it } from 'test-anywhere';
+import assert from 'node:assert/strict';
+import ILinks, { isVariable } from '../src/api/ilinks.js';
+import { MemoryLinkDB } from './support/fake-clink.js';
+import { itWithClink, temporaryDatabase } from './support/clink.js';
 
-// Check if clink is available (will be set in before hook)
-let clinkAvailable = true;
-let clinkCheckDone = false;
+const memoryLinks = () => new ILinks(null, { linkDB: new MemoryLinkDB() });
 
-// Helper function to conditionally skip tests at runtime
-const itIfClink = (name, fn) => {
-  return it(name, async function() {
-    // Skip test if clink not available
-    if (!clinkAvailable) {
-      this.skip();
-      return;
-    }
-    // Run the actual test
-    await fn.call(this);
+describe('ILinks constants', () => {
+  it('has Continue and Break, Null as address 0 and Any as a variable', () => {
+    const { Continue, Break, Null, Any } = memoryLinks().getConstants();
+    assert.equal(typeof Continue, 'symbol');
+    assert.equal(typeof Break, 'symbol');
+    assert.notEqual(Continue, Break);
+    assert.equal(Null, 0);
+    assert.equal(Any, '$any');
+    assert.equal(isVariable(Any), true);
+    assert.equal(isVariable('any'), false);
+    assert.equal(isVariable(0), false);
   });
-};
+});
 
-describe('ILinks Flat API', () => {
-  let links;
+describe('ILinks on emulated clink', () => {
+  it('creates anonymous links and returns their addresses', async () => {
+    const links = memoryLinks();
+    const { Any, Null } = links.constants;
+    const first = await links.create(['home', 'settings']);
+    assert.equal(typeof first, 'number');
+    assert.equal(await links.create([Any, 'home', 'settings']), first, 'doublets are unique');
+    assert.equal(await links.create([Null, 'home', 'settings']), first);
+    assert.equal(await links.create([null, 'home', 'settings']), first);
+    assert.notEqual(await links.create(['home', 'about']), first);
+  });
 
-  before(async () => {
-    // Clean up test database if exists
-    if (fs.existsSync(TEST_DB_PATH)) {
-      fs.unlinkSync(TEST_DB_PATH);
-    }
+  it('creates named links and returns their names', async () => {
+    const links = memoryLinks();
+    assert.equal(await links.create(['home', 'menu-item', 'home']), 'home');
+    assert.equal(await links.create(['home', 'menu-item', 'home']), 'home');
+    assert.equal(await links.count(['home']), 1);
+  });
 
-    links = new ILinks(TEST_DB_PATH);
+  it('refuses an address as the id and address 0 as a reference', async () => {
+    const links = memoryLinks();
+    await assert.rejects(links.create([7, 'a', 'b']), /use a name instead of address 7/);
+    await assert.rejects(links.create(['a', links.constants.Null]), /NULL/);
+    await assert.rejects(links.create(['a']), /Substitution must contain at least \[source, target\]/);
+    await assert.rejects(links.create(null), /Substitution must contain at least/);
+  });
 
-    // Check if clink is available
+  it('calls the create handler with the new link', async () => {
+    const links = memoryLinks();
+    const changes = [];
+    const id = await links.create(['home', 'menu-item', 'home'], change => { changes.push(change); });
+    assert.equal(id, 'home');
+    assert.deepEqual(changes, [{ before: null, after: { id: 'home', source: 'menu-item', target: 'home' } }]);
+  });
+
+  it('counts with names, addresses and variables; Null matches nothing', async () => {
+    const links = memoryLinks();
+    const { Any, Null } = links.constants;
+    await links.create(['home', 'menu-item', 'home']);
+    await links.create(['about', 'menu-item', 'about']);
+    const relation = await links.create(['about', 'home']);
+    // home, about, the point menu-item and the relation
+    assert.equal(await links.count(), 4);
+    assert.equal(await links.count(null), 4);
+    assert.equal(await links.count([Any]), 4);
+    // menu-item was missing, so it was created as the point (menu-item: menu-item menu-item)
+    assert.equal(await links.count(['menu-item', Any]), 3);
+    assert.equal(await links.count([Any, 'menu-item', Any]), 3);
+    assert.equal(await links.count([Any, 'menu-item', 'home']), 1);
+    assert.equal(await links.count(['about', 'home']), 1);
+    assert.equal(await links.count([relation]), 1);
+    assert.equal(await links.count(['missing']), 0);
+    assert.equal(await links.count([Null]), 0);
+    assert.equal(await links.count([Null, Any]), 0);
+    // Variables with other names match too
+    assert.equal(await links.count(['$s', '$s']), 4);
+    await assert.rejects(links.count([{}]), /Restriction elements must be names, addresses or variables/);
+  });
+
+  it('iterates matching links and stops on Break', async () => {
+    const links = memoryLinks();
+    const { Any, Break, Continue } = links.constants;
+    for (const name of ['a', 'b', 'c']) await links.create([name, 'item', name]);
+    const seen = [];
+    assert.equal(await links.each(['item', Any], link => { seen.push(link.id); }), Continue);
+    // a, b, c and the point (item: item item)
+    assert.deepEqual(seen.sort(), ['a', 'b', 'c', 'item']);
+    const first = [];
+    assert.equal(await links.each(['item', Any], link => { first.push(link.id); return Break; }), Break);
+    assert.equal(first.length, 1);
+    assert.equal(await links.each(['item', Any]), Continue);
+  });
+
+  it('updates the first matching link and reports the change', async () => {
+    const links = memoryLinks();
+    const { Any } = links.constants;
+    const id = await links.create(['p', 'q']);
+    const changes = [];
+    assert.equal(await links.update([id], ['p', 'r'], change => { changes.push(change); }), id);
+    assert.deepEqual(changes, [{ before: { id, source: 'p', target: 'q' }, after: { id, source: 'p', target: 'r' } }]);
+    assert.equal(await links.update(['p', 'r'], [Any, 'p', 's']), id);
+    assert.equal(await links.update([id], [id, 'p', 't']), id);
+    assert.equal(await links.count([id, 'p', 't']), 1);
+  });
+
+  it('reports the surviving link when an update merges two links', async () => {
+    const links = memoryLinks();
+    const kept = await links.create(['x', 'y']);
+    const merged = await links.create(['x', 'z']);
+    assert.equal(await links.update([merged], ['x', 'y']), kept);
+    assert.equal(await links.count([merged]), 0);
+  });
+
+  it('refuses updates without a restriction, a match or a valid substitution', async () => {
+    const links = memoryLinks();
+    const id = await links.create(['a', 'b']);
+    await assert.rejects(links.update(null, ['a', 'c']), /Restriction required for update/);
+    await assert.rejects(links.update([], ['a', 'c']), /Restriction required for update/);
+    await assert.rejects(links.update([id], ['a']), /Substitution must contain at least/);
+    await assert.rejects(links.update(['missing'], ['a', 'c']), /No links found matching restriction/);
+    await assert.rejects(links.update([id], ['renamed', 'a', 'c']), /Cannot rename/);
+    await assert.rejects(links.update([id], ['m', 'm']), /m does not exist, so clink would create the point/);
+    assert.equal(await links.count([id, 'a', 'b']), 1);
+  });
+
+  it('deletes the first matching link and the links that refer to it', async () => {
+    const links = memoryLinks();
+    await links.create(['home', 'menu-item', 'home']);
+    const relation = await links.create(['settings', 'home']);
+    const changes = [];
+    assert.equal(await links.delete(['home'], change => { changes.push(change); }), 'home');
+    assert.deepEqual(changes, [{ before: { id: 'home', source: 'menu-item', target: 'home' }, after: null }]);
+    assert.equal(await links.count([relation]), 0);
+    assert.equal(await links.count(['settings']), 1);
+  });
+
+  it('refuses deletes without a restriction or a match', async () => {
+    const links = memoryLinks();
+    await links.create(['a', 'b']);
+    await assert.rejects(links.delete(null), /Restriction required for delete/);
+    await assert.rejects(links.delete(['missing']), /No links found matching restriction/);
+    await assert.rejects(links.delete([links.constants.Null]), /No links found matching restriction/);
+    assert.equal(await links.count(), 3);
+  });
+
+  it('deletes self-loops and two-cycles', async () => {
+    const links = memoryLinks();
+    const { Any } = links.constants;
+    await links.db.createLinks([
+      { id: 'a', source: 'b', target: 'x' },
+      { id: 'b', source: 'a', target: 'x' },
+      { id: 'loop', source: 'loop', target: 'x' }
+    ]);
+    assert.equal(await links.delete(['loop', 'loop', Any]), 'loop');
+    assert.equal(await links.delete(['b', Any]), 'a');
+    assert.deepEqual((await links.db.readAllLinks()).map(link => link.id), ['x']);
+  });
+});
+
+describe('ILinks on clink', () => {
+  itWithClink('creates, counts, updates and deletes named and anonymous links', async () => {
+    const database = temporaryDatabase();
     try {
-      const service = new LinkDBService(TEST_DB_PATH);
-      await service.executeQuery('(() ())', { after: true });
-      clinkAvailable = true;
-    } catch (error) {
-      if (error.message.includes('clink command not found')) {
-        clinkAvailable = false;
-        console.warn('⚠️  clink not available - ILinks tests will be skipped');
-      } else {
-        throw error;
-      }
+      const links = new ILinks(database.dbPath);
+      const { Any, Null } = links.constants;
+      assert.equal(await links.create(['home', 'menu-item', 'home']), 'home');
+      const relation = await links.create(['settings', 'home']);
+      assert.equal(typeof relation, 'number');
+      assert.equal(await links.count([Any, 'menu-item', 'home']), 1);
+      assert.equal(await links.count(['menu-item', 'menu-item']), 1, 'the auto-created point');
+      assert.equal(await links.count([Null]), 0);
+      assert.equal(await links.update([relation], ['settings', 'about']), relation);
+      assert.equal(await links.count(['settings', 'about']), 1);
+      assert.equal(await links.delete(['home']), 'home');
+      assert.equal(await links.count(['home']), 0);
+      // settings, about, menu-item and the updated relation (it no longer refers to home)
+      assert.equal(await links.count(), 4);
+    } finally {
+      database.cleanup();
     }
-    clinkCheckDone = true;
-  });
-
-  after(async () => {
-    // Clean up test database
-    if (fs.existsSync(TEST_DB_PATH)) {
-      fs.unlinkSync(TEST_DB_PATH);
-    }
-  });
-
-  describe('Constants', () => {
-    it('should have Continue and Break constants', () => {
-      const constants = links.getConstants();
-      assert.ok(constants.Continue);
-      assert.ok(constants.Break);
-      assert.strictEqual(constants.Any, 0);
-    });
-  });
-
-  describe('Create', () => {
-    itIfClink('should create a link with source and target', async () => {
-      const linkId = await links.create([1, 2]);
-      assert.ok(linkId > 0, 'Link ID should be positive');
-    });
-
-    itIfClink('should create multiple links', async () => {
-      const linkId1 = await links.create([3, 4]);
-      const linkId2 = await links.create([5, 6]);
-      assert.ok(linkId1 > 0);
-      assert.ok(linkId2 > 0);
-      assert.notStrictEqual(linkId1, linkId2, 'Link IDs should be unique');
-    });
-
-    itIfClink('should call handler when provided', async () => {
-      let handlerCalled = false;
-      let capturedChange = null;
-
-      const handler = (change) => {
-        handlerCalled = true;
-        capturedChange = change;
-      };
-
-      const linkId = await links.create([7, 8], handler);
-      assert.ok(handlerCalled, 'Handler should be called');
-      assert.strictEqual(capturedChange.before, null);
-      assert.ok(capturedChange.after);
-      assert.strictEqual(capturedChange.after.id, linkId);
-    });
-
-    itIfClink('should throw error if substitution is invalid', async () => {
-      await assert.rejects(
-        async () => await links.create([1]),
-        /Substitution must contain at least \[source, target\]/
-      );
-    });
-  });
-
-  describe('Count', () => {
-    itIfClink('should count all links when no restriction', async () => {
-      const count = await links.count();
-      assert.ok(count > 0, 'Should have at least one link');
-    });
-
-    itIfClink('should count links matching restriction by source and target', async () => {
-      await links.create([10, 20]);
-      await links.create([10, 30]);
-      await links.create([40, 20]);
-
-      const count = await links.count([10, 0]); // Links with source=10
-      assert.ok(count >= 2, 'Should find at least 2 links with source=10');
-    });
-
-    itIfClink('should return 0 for non-matching restriction', async () => {
-      const count = await links.count([999999, 999999]);
-      assert.strictEqual(count, 0, 'Should return 0 for non-existent link');
-    });
-  });
-
-  describe('Each', () => {
-    itIfClink('should iterate through all links', async () => {
-      const allLinks = [];
-      const result = await links.each(null, (link) => {
-        allLinks.push(link);
-        return links.constants.Continue;
-      });
-
-      assert.strictEqual(result, links.constants.Continue);
-      assert.ok(allLinks.length > 0, 'Should iterate through links');
-    });
-
-    itIfClink('should respect Break signal', async () => {
-      let iterationCount = 0;
-      const result = await links.each(null, (link) => {
-        iterationCount++;
-        if (iterationCount >= 2) {
-          return links.constants.Break;
-        }
-        return links.constants.Continue;
-      });
-
-      assert.strictEqual(result, links.constants.Break);
-      assert.strictEqual(iterationCount, 2, 'Should stop at second iteration');
-    });
-
-    itIfClink('should filter links by restriction', async () => {
-      const linkId = await links.create([100, 200]);
-      const foundLinks = [];
-
-      await links.each([100, 200], (link) => {
-        foundLinks.push(link);
-        return links.constants.Continue;
-      });
-
-      assert.ok(foundLinks.length > 0, 'Should find links with matching source and target');
-      assert.ok(foundLinks.some(l => l.source === 100 && l.target === 200));
-    });
-  });
-
-  describe('Update', () => {
-    itIfClink('should update a link', async () => {
-      const linkId = await links.create([50, 60]);
-      const updatedId = await links.update([linkId, 0, 0], [70, 80]);
-
-      assert.strictEqual(updatedId, linkId, 'Should return same link ID');
-
-      // Verify the update
-      const foundLinks = [];
-      await links.each([linkId, 0, 0], (link) => {
-        foundLinks.push(link);
-        return links.constants.Continue;
-      });
-
-      assert.strictEqual(foundLinks[0].source, 70);
-      assert.strictEqual(foundLinks[0].target, 80);
-    });
-
-    itIfClink('should call handler when provided', async () => {
-      const linkId = await links.create([90, 100]);
-      let handlerCalled = false;
-      let capturedChange = null;
-
-      const handler = (change) => {
-        handlerCalled = true;
-        capturedChange = change;
-      };
-
-      await links.update([linkId, 0, 0], [110, 120], handler);
-
-      assert.ok(handlerCalled, 'Handler should be called');
-      assert.ok(capturedChange.before);
-      assert.ok(capturedChange.after);
-      assert.strictEqual(capturedChange.before.source, 90);
-      assert.strictEqual(capturedChange.after.source, 110);
-    });
-
-    itIfClink('should throw error if no restriction provided', async () => {
-      await assert.rejects(
-        async () => await links.update(null, [1, 2]),
-        /Restriction required for update/
-      );
-    });
-
-    itIfClink('should throw error if no matching link found', async () => {
-      await assert.rejects(
-        async () => await links.update([999999, 0, 0], [1, 2]),
-        /No links found matching restriction/
-      );
-    });
-  });
-
-  describe('Delete', () => {
-    itIfClink('should delete a link', async () => {
-      const linkId = await links.create([130, 140]);
-      const deletedId = await links.delete([linkId, 0, 0]);
-
-      assert.strictEqual(deletedId, linkId, 'Should return deleted link ID');
-
-      // Verify deletion
-      const count = await links.count([linkId, 0, 0]);
-      assert.strictEqual(count, 0, 'Link should be deleted');
-    });
-
-    itIfClink('should call handler when provided', async () => {
-      const linkId = await links.create([150, 160]);
-      let handlerCalled = false;
-      let capturedChange = null;
-
-      const handler = (change) => {
-        handlerCalled = true;
-        capturedChange = change;
-      };
-
-      await links.delete([linkId, 0, 0], handler);
-
-      assert.ok(handlerCalled, 'Handler should be called');
-      assert.ok(capturedChange.before);
-      assert.strictEqual(capturedChange.after, null);
-    });
-
-    itIfClink('should throw error if no restriction provided', async () => {
-      await assert.rejects(
-        async () => await links.delete(null),
-        /Restriction required for delete/
-      );
-    });
-
-    itIfClink('should throw error if no matching link found', async () => {
-      await assert.rejects(
-        async () => await links.delete([999999, 0, 0]),
-        /No links found matching restriction/
-      );
-    });
   });
 });

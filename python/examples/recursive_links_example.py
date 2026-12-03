@@ -1,74 +1,60 @@
-"""Example demonstrating the RecursiveLinks API"""
+#!/usr/bin/env python3
+"""The RecursiveLinks API: nested lists and dicts as links.
+
+- Lists with two elements are doublets ``(source target)``.
+- Longer lists become explicit sequences, ``(colors: sequence colors)``
+  followed by ``(colors.1: colors red)``, ``(colors.2: colors.1 green)``, ...
+- Strings are names and integers are addresses.
+
+The notation helpers run without clink; storing needs clink 5.x and uses a
+database in a temporary directory.
+"""
 
 import json
+import sys
+import tempfile
 from pathlib import Path
-from links_client.api.recursive_links import RecursiveLinks
+
+# Import links_client from this checkout
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from links_client import RecursiveLinks, format_link
 
 
 def main():
     print("=== RecursiveLinks API Example ===\n")
 
-    # Create RecursiveLinks instance
-    db_path = Path("data/example-recursive.links")
-    recursive_links = RecursiveLinks(str(db_path))
+    with tempfile.TemporaryDirectory(prefix="links-client-recursive-") as directory:
+        recursive_links = RecursiveLinks(str(Path(directory) / "recursive.links"))
 
-    # Example 1: Create from nested list [[1, 2], [3, 4]]
-    print("--- Example 1: Nested List ---")
-    nested_list = [[1, 2], [3, 4]]
-    print(f"Creating from nested list: {json.dumps(nested_list)}")
+        print("--- Links Notation ---")
+        nested = {"colors": ["red", "green", "blue"], "pair": ["red", "blue"]}
+        notation = recursive_links.to_links_notation(nested)
+        print(f"{json.dumps(nested)} -> {notation}")
+        print(f"{notation} -> {json.dumps(recursive_links.parse_links_notation(notation))}")
+        # Unquoted digits are addresses; quoted ones are names
+        quoted = "(('1': 1 2))"
+        print(f"{quoted} -> {json.dumps(recursive_links.parse_links_notation(quoted))}")
 
-    link_ids = recursive_links.create_from_nested_list(nested_list)
-    print(f"Created link IDs: {link_ids}")
+        print("\n--- Storing Nested Dicts ---")
+        print("Created:", recursive_links.create_from_nested_dict(nested))
+        print("colors holds", recursive_links.read_sequence("colors"))
 
-    notation1 = recursive_links.to_links_notation(nested_list)
-    print(f"Links notation: {notation1}")
-    print("Expected: ((1 2) (3 4))")
+        print("\n--- Storing Nested Lists ---")
+        # The inner doublet is created first; the outer one refers to its address
+        print("Created:", recursive_links.create_from_nested_list([["red", "green"], [["red", "green"], "blue"]]))
 
-    # Example 2: Create from nested dict with references
-    print("\n--- Example 2: Nested Dict with References ---")
-    nested_dict = {
-        "1": [1, {"2": [5, 6]}, 3, 4]
-    }
-    print(f"Creating from nested dict: {json.dumps(nested_dict)}")
+        print("\n--- Reading Cycles ---")
+        # A self-loop and a two-cycle are legal data and read back without looping
+        links = recursive_links.get_links()
+        links.create(["loop", "loop", "loop"])
+        links.create(["ping", "pong", "red"])
+        links.update(["pong"], ["ping", "blue"])
+        for reference in ("loop", "ping", "colors"):
+            print(f"{reference} -> {json.dumps(recursive_links.read_as_nested(reference))}")
 
-    ref_map = recursive_links.create_from_nested_dict(nested_dict)
-    print(f"Created reference map: {ref_map}")
-
-    notation2 = recursive_links.to_links_notation_with_refs(nested_dict)
-    print(f"Links notation with refs: {notation2}")
-    print("Expected: (1: 1 (2: 5 6) 3 4)")
-
-    # Example 3: Parse Links notation
-    print("\n--- Example 3: Parse Links Notation ---")
-    links_notation = "((1 2) (3 4))"
-    print(f"Parsing notation: {links_notation}")
-
-    parsed = recursive_links.parse_links_notation(links_notation)
-    print(f"Parsed result: {json.dumps(parsed)}")
-
-    # Example 4: Round-trip conversion
-    print("\n--- Example 4: Round-trip Conversion ---")
-    original = [[7, 8], [9, 10]]
-    print(f"Original list: {json.dumps(original)}")
-
-    to_notation = recursive_links.to_links_notation(original)
-    print(f"To notation: {to_notation}")
-
-    back_to_list = recursive_links.parse_links_notation(to_notation)
-    print(f"Back to list: {json.dumps(back_to_list)}")
-    print(f"Match: {original == back_to_list}")
-
-    # Example 5: Read stored links as nested list
-    print("\n--- Example 5: Read as Nested List ---")
-    stored_links = recursive_links.read_as_nested_list()
-    print("All stored links as nested list:")
-    print(json.dumps(stored_links[:5], indent=2))  # Show first 5
-
-    # Example 6: Access underlying ILinks
-    print("\n--- Example 6: Using Underlying ILinks ---")
-    ilinks = recursive_links.get_links()
-    count = ilinks.count()
-    print(f"Total links in database (via ILinks): {count}")
+        print("\n--- Stored Links ---")
+        print("\n".join(format_link(link) for link in recursive_links.db.read_all_links()))
 
     print("\n=== Example Complete ===")
 

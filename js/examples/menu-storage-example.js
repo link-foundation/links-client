@@ -1,22 +1,38 @@
 #!/usr/bin/env node
 /**
- * Simple example demonstrating MenuStorageService usage.
+ * MenuStorageService: menus as graphs of named items.
  *
- * This example shows how to:
- * - Store a menu structure
- * - Retrieve the menu
- * - Get storage statistics
+ * Each item is `(menu-item-<hash>: menu-item menu-item-<hash>)` and
+ * `(child parent)` places it under a parent. An item may have several
+ * parents or be part of a cycle; reading and deleting follow each item once,
+ * and an item listed again is marked with `&` here (`_ref: true`).
+ *
+ * Needs clink 5.x. The database and item files live in a temporary directory.
  */
 
 import MenuStorageService from '../src/services/menu-storage-service.js';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+/** Print items, marking items that were already listed above with `&`. */
+function print(items, indent = '   ') {
+  for (const item of items) {
+    console.log(`${indent}- ${item._ref ? '&' : ''}${item.label}`);
+    if (item.items) print(item.items, `${indent}  `);
+  }
+}
 
 async function main() {
-  const menuStorage = new MenuStorageService();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'links-client-menu-'));
+  const menuStorage = new MenuStorageService({
+    dbPath: path.join(dir, 'menu.links'),
+    dataDir: path.join(dir, 'menu-items')
+  });
 
   console.log('=== MenuStorageService Example ===\n');
 
   try {
-    // Define a simple menu structure
     const menu = [
       {
         label: 'Dashboard',
@@ -31,48 +47,40 @@ async function main() {
         label: 'Settings',
         icon: 'pi pi-cog',
         to: '/settings',
-        items: [
-          { label: 'Profile', icon: 'pi pi-user', to: '/settings/profile' },
-          { label: 'Security', icon: 'pi pi-shield', to: '/settings/security' }
-        ]
+        items: [{ label: 'Profile', icon: 'pi pi-user', to: '/settings/profile' }]
       }
     ];
 
-    // Store the menu structure
-    console.log('1. Storing menu structure...');
-    const itemIds = await menuStorage.storeMenuStructure(menu, 0);
-    console.log(`   Stored ${itemIds.length} root menu items`);
+    console.log('1. Storing the menu...');
+    const [dashboard, settings] = await menuStorage.storeMenuStructure(menu);
+    console.log(`   Root items: ${dashboard}, ${settings}\n`);
+
+    // An item may have several parents, and menus may contain cycles
+    console.log('2. Adding Reports under Settings, and Settings under its own child Profile...');
+    const [, reports] = menu[0].items;
+    const [profile] = menu[1].items;
+    await menuStorage.storeMenuItem(reports, settings);
+    await menuStorage.storeMenuItem({ label: 'Settings', icon: 'pi pi-cog', to: '/settings' },
+      menuStorage.generateItemId(profile));
+    console.log('   Reports has two parents; Settings -> Profile -> Settings is a cycle\n');
+
+    console.log('3. Reading the menu back...');
+    print(await menuStorage.getMenuStructure());
     console.log();
 
-    // Retrieve the menu
-    console.log('2. Retrieving menu structure...');
-    const retrievedMenu = await menuStorage.getMenuStructure(0);
-    console.log(`   Retrieved ${retrievedMenu.length} root items`);
-    console.log('   Menu structure:');
-    retrievedMenu.forEach(item => {
-      console.log(`   - ${item.label} (${item.items ? item.items.length : 0} subitems)`);
-      if (item.items) {
-        item.items.forEach(subitem => {
-          console.log(`     - ${subitem.label}`);
-        });
-      }
-    });
-    console.log();
+    console.log('4. Statistics:', await menuStorage.getStatistics());
 
-    // Get statistics
-    console.log('3. Getting storage statistics...');
-    const stats = await menuStorage.getStatistics();
-    console.log('   Statistics:', {
-      totalLinks: stats.totalLinks,
-      totalFiles: stats.totalFiles,
-      rootItems: stats.rootItems
-    });
+    // Deleting follows the cycle once and removes everything below Settings
+    console.log('\n5. Deleting Settings (Profile and Reports are below it)...');
+    await menuStorage.deleteMenuItem(settings);
+    print(await menuStorage.getMenuStructure());
 
     console.log('\nExample completed successfully!');
-
   } catch (error) {
     console.error('Error:', error.message);
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

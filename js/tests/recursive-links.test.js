@@ -1,249 +1,243 @@
-// Test file for RecursiveLinks API
-import { describe, it, before, after } from 'test-anywhere';
-import assert from 'node:assert';
-import RecursiveLinks from '../src/api/recursive-links.js';
-import LinkDBService from '../src/services/link-db-service.js';
-import fs from 'fs';
-import path from 'path';
+/**
+ * RecursiveLinks tests (issue #28): nested arrays and objects stored as
+ * name-first links. Two-element arrays are doublets, longer arrays are
+ * explicit sequences `(S: sequence S) (S.1: S e1) (S.2: S.1 e2) ...`, and
+ * reads terminate on self-referential and cyclic links.
+ *
+ * Most tests run against the clink emulator; the last suite repeats the main
+ * flow against a real clink 5.x when it is installed.
+ */
 
-// Test database path
-const TEST_DB_PATH = path.join(process.cwd(), 'data', 'test-recursive.links');
+import { describe, it } from 'test-anywhere';
+import assert from 'node:assert/strict';
+import RecursiveLinks, { SEQUENCE_TYPE, sequenceElementName } from '../src/api/recursive-links.js';
+import { MemoryLinkDB } from './support/fake-clink.js';
+import { itWithClink, temporaryDatabase } from './support/clink.js';
+import { contentName } from '../src/services/link-db-service.js';
 
-// Check if clink is available (will be set in before hook)
-let clinkAvailable = true;
-let clinkCheckDone = false;
+const memoryLinks = () => new RecursiveLinks(null, { linkDB: new MemoryLinkDB() });
 
-// Helper function to conditionally skip tests at runtime
-const itIfClink = (name, fn) => {
-  return it(name, async function() {
-    // Skip test if clink not available
-    if (!clinkAvailable) {
-      this.skip();
-      return;
-    }
-    // Run the actual test
-    await fn.call(this);
+describe('RecursiveLinks notation', () => {
+  const recursive = memoryLinks();
+
+  it('writes nested arrays with numbers as addresses and strings as names', () => {
+    assert.equal(recursive.toLinksNotation([[1, 2], [3, 4]]), '((1 2) (3 4))');
+    assert.equal(recursive.toLinksNotation([['home', 'settings']]), '((home settings))');
+    assert.equal(recursive.toLinksNotation([[['a', 'b'], 'c']]), '(((a b) c))');
+    // Names made of digits are quoted so they are not read back as addresses
+    assert.equal(recursive.toLinksNotation([['42', 42]]), "(('42' 42))");
+    assert.equal(recursive.toLinksNotation([['a b', "it's"]]), '((\'a b\' "it\'s"))');
   });
-};
 
-describe('RecursiveLinks API', () => {
-  let recursiveLinks;
+  it('writes nested objects as named links', () => {
+    assert.equal(recursive.toLinksNotation({ 1: [1, { 2: [5, 6] }, 3, 4] }), "(('1': 1 ('2': 5 6) 3 4))");
+    assert.equal(recursive.toLinksNotation({ colors: ['red', 'green'] }), '((colors: red green))');
+  });
 
-  before(async () => {
-    // Clean up test database if exists
-    if (fs.existsSync(TEST_DB_PATH)) {
-      fs.unlinkSync(TEST_DB_PATH);
+  it('refuses structures that contain themselves', () => {
+    const array = ['a'];
+    array.push(array);
+    assert.throws(() => recursive.toLinksNotation([array]), /contains itself/);
+    const object = { a: ['x'] };
+    object.a.push(object);
+    assert.throws(() => recursive.toLinksNotation(object), /contains itself/);
+  });
+
+  it('parses links notation with the links-notation parser', () => {
+    assert.deepEqual(recursive.parseLinksNotation('((1 2) (3 4))'), [[1, 2], [3, 4]]);
+    assert.deepEqual(recursive.parseLinksNotation('(5 6)'), [5, 6]);
+    assert.deepEqual(recursive.parseLinksNotation('(1 2 3)'), [1, 2, 3]);
+    assert.deepEqual(recursive.parseLinksNotation('(home settings)'), ['home', 'settings']);
+    assert.deepEqual(recursive.parseLinksNotation("('42' 42)"), ['42', 42]);
+    assert.deepEqual(recursive.parseLinksNotation('(a: b c)'), [{ a: ['b', 'c'] }]);
+    assert.deepEqual(recursive.parseLinksNotation('(x (a: b c) y)'), ['x', { a: ['b', 'c'] }, 'y']);
+  });
+
+  it('round-trips nested arrays and objects', () => {
+    for (const original of [
+      [[1, 2], [3, 4]],
+      [['home', ['a', 'b']], ['42', 7]],
+      [['red', 'green', 'blue']]
+    ]) {
+      assert.deepEqual(recursive.parseLinksNotation(recursive.toLinksNotation(original)), original);
     }
+    const notation = recursive.toLinksNotation({ outer: ['x', { inner: ['y', 'z'] }, 'w'] });
+    assert.equal(notation, '((outer: x (inner: y z) w))');
+    assert.deepEqual(recursive.parseLinksNotation(notation), [{ outer: ['x', { inner: ['y', 'z'] }, 'w'] }]);
+  });
+});
 
-    recursiveLinks = new RecursiveLinks(TEST_DB_PATH);
+describe('RecursiveLinks on emulated clink', () => {
+  it('shares the database with its ILinks instance', async () => {
+    const recursive = memoryLinks();
+    const links = recursive.getLinks();
+    assert.equal(links.db, recursive.db);
+    const before = await links.count();
+    await recursive.createFromNestedArray([['a', 'b']]);
+    assert.ok(await links.count() > before);
+  });
 
-    // Check if clink is available
-    try {
-      const service = new LinkDBService(TEST_DB_PATH);
-      await service.executeQuery('(() ())', { after: true });
-      clinkAvailable = true;
-    } catch (error) {
-      if (error.message.includes('clink command not found')) {
-        clinkAvailable = false;
-        console.warn('⚠️  clink not available - RecursiveLinks tests will be skipped');
-      } else {
-        throw error;
+  it('stores two-element arrays as doublets and returns their addresses', async () => {
+    const recursive = memoryLinks();
+    const [pair, nested] = await recursive.createFromNestedArray([['home', 'settings'], [['a', 'b'], 'c']]);
+    assert.equal(typeof pair, 'number');
+    assert.equal(typeof nested, 'number');
+    assert.deepEqual(await recursive.readAsNested(pair), ['home', 'settings']);
+    assert.deepEqual(await recursive.readAsNested(nested), [['a', 'b'], 'c']);
+    // Addresses of stored links can be used as references
+    const [again] = await recursive.createFromNestedArray([[pair, 'c']]);
+    assert.deepEqual(await recursive.readAsNested(again), [['home', 'settings'], 'c']);
+  });
+
+  it('refuses addresses that do not exist instead of creating them', async () => {
+    const recursive = memoryLinks();
+    await assert.rejects(recursive.createFromNestedArray([[1, 2]]), /Address 1 does not exist/);
+    assert.deepEqual(await recursive.db.readAllLinks(), []);
+  });
+
+  it('stores longer arrays as explicit sequences instead of anonymous chains', async () => {
+    const recursive = memoryLinks();
+    const [colors] = await recursive.createFromNestedArray([['red', 'green', 'blue']]);
+    assert.equal(colors, contentName('seq', ['red', 'green', 'blue']));
+    assert.deepEqual(await recursive.db.readLink(colors), { id: colors, source: SEQUENCE_TYPE, target: colors });
+    assert.deepEqual(await recursive.db.readLink(sequenceElementName(colors, 1)), { id: `${colors}.1`, source: colors, target: 'red' });
+    assert.deepEqual(await recursive.db.readLink(sequenceElementName(colors, 2)), { id: `${colors}.2`, source: `${colors}.1`, target: 'green' });
+    assert.deepEqual(await recursive.db.readLink(sequenceElementName(colors, 3)), { id: `${colors}.3`, source: `${colors}.2`, target: 'blue' });
+    assert.deepEqual(await recursive.readSequence(colors), ['red', 'green', 'blue']);
+    assert.deepEqual(await recursive.readAsNested(colors), ['red', 'green', 'blue']);
+    // The same content gives the same sequence
+    assert.deepEqual(await recursive.createFromNestedArray([['red', 'green', 'blue']]), [colors]);
+    // A one-element array is a sequence too when it is nested
+    const [single] = await recursive.createFromNestedArray([[['only'], 'x']]);
+    assert.deepEqual(await recursive.readAsNested(single), [['only'], 'x']);
+  });
+
+  it('stores named doublets and sequences from nested objects', async () => {
+    const recursive = memoryLinks();
+    const names = await recursive.createFromNestedObject({
+      pair: ['a', 'b'],
+      outer: ['x', { inner: ['y', 'z'] }, 'w', 'v']
+    });
+    assert.deepEqual(names, { pair: 'pair', inner: 'inner', outer: 'outer' });
+    assert.deepEqual(await recursive.db.readLink('pair'), { id: 'pair', source: 'a', target: 'b' });
+    assert.deepEqual(await recursive.readSequence('outer'), ['x', 'inner', 'w', 'v']);
+    assert.deepEqual(await recursive.readAsNested('outer'), ['x', ['y', 'z'], 'w', 'v']);
+    // Names are not renamed or redefined
+    await assert.rejects(recursive.createFromNestedObject({ pair: ['a', 'c'] }), /Link name pair is already used by \(pair: a b\)/);
+    await assert.rejects(recursive.createSequence(['p', 'q', 'r'], 'outer'), /Sequence outer already holds \(x inner w v\)/);
+    await assert.rejects(recursive.createSequence(['x', 'inner'], 'outer'), /Sequence outer already holds/);
+    assert.equal(await recursive.createSequence(['x', 'inner', 'w', 'v'], 'outer'), 'outer');
+    await assert.rejects(recursive.createSequence(['p', 'q', 'r'], 'pair'), /Link name pair is already used by \(pair: a b\)/);
+  });
+
+  it('refuses empty and one-element input', async () => {
+    const recursive = memoryLinks();
+    await assert.rejects(recursive.createFromNestedArray([['x']]), /at least 2 elements/);
+    await assert.rejects(recursive.createFromNestedArray([[[], 'x']]), /Cannot create sequence from empty array/);
+    await assert.rejects(recursive.createSequence([]), /Cannot create sequence from empty array/);
+    await assert.rejects(recursive.createFromNestedArray([['x', null]]), /Elements must be names, addresses, arrays or objects/);
+    await assert.rejects(recursive.createFromNestedArray([['x', 0]]), /NULL/);
+  });
+
+  it('refuses JavaScript input that contains itself', async () => {
+    const recursive = memoryLinks();
+    const array = ['x', 'y'];
+    array.push(array);
+    await assert.rejects(recursive.createFromNestedArray([array]), /contains itself; name the link and refer to the name instead/);
+  });
+
+  it('stores self-referential sequences by name', async () => {
+    const recursive = memoryLinks();
+    // A cycle is stored by naming the link and referring to the name
+    assert.deepEqual(await recursive.createFromNestedObject({ loop: ['loop', 'a', 'b'] }), { loop: 'loop' });
+    assert.deepEqual(await recursive.readSequence('loop'), ['loop', 'a', 'b']);
+    assert.deepEqual(await recursive.readAsNested('loop'), ['loop', 'a', 'b']);
+  });
+
+  it('expands self-loops, two-cycles and points without looping', async () => {
+    const recursive = memoryLinks();
+    await recursive.db.createLinks([
+      { id: 'a', source: 'b', target: 'x' },
+      { id: 'b', source: 'a', target: 'x' },
+      { id: 'loop', source: 'loop', target: 'x' },
+      { id: 'self', source: 'self', target: 'self' }
+    ]);
+    assert.deepEqual(await recursive.readAsNested('loop'), ['loop', 'x']);
+    assert.deepEqual(await recursive.readAsNested('a'), [['a', 'x'], 'x']);
+    assert.deepEqual(await recursive.readAsNested('b'), [['b', 'x'], 'x']);
+    // Points and unknown references stay references
+    assert.equal(await recursive.readAsNested('self'), 'self');
+    assert.equal(await recursive.readAsNested('x'), 'x');
+    assert.equal(await recursive.readAsNested('unknown'), 'unknown');
+    assert.equal(await recursive.readSequence('a'), null);
+  });
+
+  it('expands each link once, so shared structure is read in linear time', async () => {
+    const recursive = memoryLinks();
+    // (n1: a b) (n2: n1 n1) ... (n40: n39 n39) holds 2**39 copies of (a b) when expanded naively
+    const chain = [{ id: 'n1', source: 'a', target: 'b' }];
+    for (let k = 2; k <= 40; k++) chain.push({ id: `n${k}`, source: `n${k - 1}`, target: `n${k - 1}` });
+    await recursive.db.createLinks(chain);
+    const ab = ['a', 'b'];
+    assert.deepEqual(await recursive.readAsNested('n3'), [[ab, ab], [ab, ab]]);
+    const n3 = await recursive.readAsNested('n3');
+    assert.equal(n3[0], n3[1], 'a repeat reuses the value expanded first');
+    const bottom = (value) => {
+      for (let k = 40; k > 1; k--) {
+        assert.equal(value[0], value[1]);
+        value = value[0];
       }
-    }
-    clinkCheckDone = true;
+      return value;
+    };
+    assert.deepEqual(bottom(await recursive.readAsNested('n40')), ab);
+    // The same chain with a cycle: n1 refers back to n40, which stays a reference inside its own expansion
+    await recursive.db.updateLink('n1', 'n40', 'b');
+    assert.deepEqual(bottom(await recursive.readAsNested('n40')), ['n40', 'b']);
   });
 
-  after(async () => {
-    // Clean up test database
-    if (fs.existsSync(TEST_DB_PATH)) {
-      fs.unlinkSync(TEST_DB_PATH);
-    }
+  it('stops reading a sequence whose elements do not follow each other', async () => {
+    const recursive = memoryLinks();
+    await recursive.db.createLinks([
+      { id: 'S', source: SEQUENCE_TYPE, target: 'S' },
+      { id: 'S.1', source: 'S', target: 'a' },
+      { id: 'S.2', source: 'S', target: 'b' }
+    ]);
+    assert.deepEqual(await recursive.readSequence('S'), ['a']);
   });
 
-  describe('Nested Array Creation', () => {
-    itIfClink('should create links from simple nested array [[1, 2], [3, 4]]', async () => {
-      const linkIds = await recursiveLinks.createFromNestedArray([[1, 2], [3, 4]]);
+  it('reads stored links as [source, target] pairs', async () => {
+    const recursive = memoryLinks();
+    const { Any } = recursive.getLinks().constants;
+    await recursive.createFromNestedObject({ pair: ['a', 'b'], other: ['a', 'c'] });
+    assert.deepEqual(await recursive.readAsNestedArray(['pair']), [['a', 'b']]);
+    // pair, other and the point (a: a a)
+    assert.deepEqual(await recursive.readAsNestedArray([Any, 'a', Any]), [['a', 'b'], ['a', 'a'], ['a', 'c']]);
+    // pair, other and the points a, b and c
+    assert.equal((await recursive.readAsNestedArray()).length, 5);
+  });
+});
 
-      assert.strictEqual(linkIds.length, 2, 'Should create 2 links');
-      assert.ok(linkIds[0] > 0, 'First link ID should be positive');
-      assert.ok(linkIds[1] > 0, 'Second link ID should be positive');
-    });
+describe('RecursiveLinks on clink', () => {
+  itWithClink('stores doublets, sequences and cycles and reads them back', async () => {
+    const database = temporaryDatabase();
+    try {
+      const recursive = new RecursiveLinks(database.dbPath);
+      const [pair, colors] = await recursive.createFromNestedArray([[['a', 'b'], 'c'], ['red', 'green', 'blue']]);
+      assert.equal(typeof pair, 'number');
+      assert.deepEqual(await recursive.readAsNested(pair), [['a', 'b'], 'c']);
+      assert.deepEqual(await recursive.readAsNested(colors), ['red', 'green', 'blue']);
 
-    itIfClink('should create links from nested array with multiple elements', async () => {
-      const linkIds = await recursiveLinks.createFromNestedArray([
-        [5, 6],
-        [7, 8],
-        [9, 10]
+      assert.deepEqual(await recursive.createFromNestedObject({ loop: ['loop', { inner: ['y', 'z'] }, 'w'] }), { inner: 'inner', loop: 'loop' });
+      assert.deepEqual(await recursive.readAsNested('loop'), ['loop', ['y', 'z'], 'w']);
+
+      await recursive.db.createLinks([
+        { id: 'p', source: 'q', target: 'x' },
+        { id: 'q', source: 'p', target: 'x' }
       ]);
-
-      assert.strictEqual(linkIds.length, 3, 'Should create 3 links');
-    });
-
-    itIfClink('should handle deeply nested arrays', async () => {
-      const linkIds = await recursiveLinks.createFromNestedArray([
-        [[11, 12], 13]
-      ]);
-
-      assert.ok(linkIds.length > 0, 'Should create links from deeply nested array');
-    });
-
-    itIfClink('should throw error for array items with less than 2 elements', async () => {
-      await assert.rejects(
-        async () => await recursiveLinks.createFromNestedArray([[1]]),
-        /Array items must have at least 2 elements/
-      );
-    });
-  });
-
-  describe('Nested Object Creation', () => {
-    itIfClink('should create links from nested object with references', async () => {
-      const refMap = await recursiveLinks.createFromNestedObject({
-        "1": [1, 2]
-      });
-
-      assert.ok(refMap["1"] > 0, 'Should create link with reference "1"');
-    });
-
-    itIfClink('should create links from complex nested object', async () => {
-      const refMap = await recursiveLinks.createFromNestedObject({
-        "ref1": [5, 6],
-        "ref2": [7, 8]
-      });
-
-      assert.ok(refMap["ref1"] > 0, 'Should create link with reference "ref1"');
-      assert.ok(refMap["ref2"] > 0, 'Should create link with reference "ref2"');
-    });
-
-    itIfClink('should handle nested objects within objects', async () => {
-      const refMap = await recursiveLinks.createFromNestedObject({
-        "1": [1, { "2": [5, 6] }, 3, 4]
-      });
-
-      assert.ok(refMap["1"] > 0, 'Should create link with reference "1"');
-      assert.ok(refMap["2"] > 0, 'Should create link with reference "2"');
-    });
-  });
-
-  describe('Read as Nested Array', () => {
-    itIfClink('should read links as nested array', async () => {
-      // Create some links first
-      await recursiveLinks.createFromNestedArray([[20, 21], [22, 23]]);
-
-      // Read them back
-      const nestedArray = await recursiveLinks.readAsNestedArray();
-
-      assert.ok(Array.isArray(nestedArray), 'Should return array');
-      assert.ok(nestedArray.length > 0, 'Should have at least one link');
-      assert.ok(nestedArray.some(item =>
-        Array.isArray(item) && item.length === 2
-      ), 'Should have [source, target] arrays');
-    });
-
-    itIfClink('should filter links when restriction is provided', async () => {
-      const linkIds = await recursiveLinks.createFromNestedArray([[30, 31]]);
-      const firstLinkId = linkIds[0];
-
-      // Read with restriction
-      const nestedArray = await recursiveLinks.readAsNestedArray([firstLinkId, 0, 0]);
-
-      assert.ok(nestedArray.length > 0, 'Should find the specific link');
-    });
-  });
-
-  describe('Links Notation Conversion', () => {
-    it('should convert nested array to Links notation', () => {
-      const notation = recursiveLinks.toLinksNotation([[1, 2], [3, 4]]);
-      assert.strictEqual(notation, '((1 2) (3 4))');
-    });
-
-    it('should convert simple array to Links notation', () => {
-      const notation = recursiveLinks.toLinksNotation([[5, 6]]);
-      assert.strictEqual(notation, '((5 6))');
-    });
-
-    it('should convert deeply nested array to Links notation', () => {
-      const notation = recursiveLinks.toLinksNotation([[[1, 2], 3]]);
-      assert.ok(notation.includes('('), 'Should contain parentheses');
-    });
-
-    it('should convert nested object with refs to Links notation using toLinksNotation', () => {
-      const notation = recursiveLinks.toLinksNotation({
-        "1": [1, 2]
-      });
-      assert.ok(notation.includes('1:'), 'Should include reference label');
-      assert.ok(notation.includes('('), 'Should contain parentheses');
-    });
-
-    it('should convert complex nested object to Links notation using toLinksNotation', () => {
-      const notation = recursiveLinks.toLinksNotation({
-        "1": [1, { "2": [5, 6] }, 3, 4]
-      });
-      assert.ok(notation.includes('1:'), 'Should include reference label "1"');
-      assert.ok(notation.includes('2:'), 'Should include reference label "2"');
-    });
-
-  });
-
-  describe('Parse Links Notation', () => {
-    it('should parse simple Links notation to nested array', () => {
-      const result = recursiveLinks.parseLinksNotation('((1 2) (3 4))');
-      assert.ok(Array.isArray(result), 'Should return array');
-      assert.strictEqual(result.length, 2, 'Should have 2 elements');
-      assert.deepStrictEqual(result[0], [1, 2]);
-      assert.deepStrictEqual(result[1], [3, 4]);
-    });
-
-    it('should parse single link notation', () => {
-      const result = recursiveLinks.parseLinksNotation('((5 6))');
-      assert.ok(Array.isArray(result), 'Should return array');
-      assert.strictEqual(result.length, 1, 'Should have 1 element');
-      assert.deepStrictEqual(result[0], [5, 6]);
-    });
-
-    it('should parse notation with numbers only', () => {
-      const result = recursiveLinks.parseLinksNotation('(1 2 3)');
-      assert.deepStrictEqual(result, [1, 2, 3]);
-    });
-
-    it('should handle notation without outer parentheses', () => {
-      const result = recursiveLinks.parseLinksNotation('(1 2)');
-      assert.ok(Array.isArray(result), 'Should return array');
-    });
-  });
-
-  describe('Round-trip Conversion', () => {
-    it('should convert nested array to notation and back', () => {
-      const original = [[1, 2], [3, 4]];
-      const notation = recursiveLinks.toLinksNotation(original);
-      const parsed = recursiveLinks.parseLinksNotation(notation);
-
-      assert.deepStrictEqual(parsed, original, 'Round-trip should preserve structure');
-    });
-
-    it('should handle single element round-trip', () => {
-      const original = [[5, 6]];
-      const notation = recursiveLinks.toLinksNotation(original);
-      const parsed = recursiveLinks.parseLinksNotation(notation);
-
-      assert.deepStrictEqual(parsed, original, 'Round-trip should preserve single element');
-    });
-  });
-
-  describe('Integration with ILinks', () => {
-    it('should access underlying ILinks instance', () => {
-      const links = recursiveLinks.getLinks();
-      assert.ok(links, 'Should have ILinks instance');
-      assert.ok(links.getConstants, 'Should have ILinks methods');
-    });
-
-    itIfClink('should use same database as underlying ILinks', async () => {
-      const links = recursiveLinks.getLinks();
-      const countBefore = await links.count();
-
-      await recursiveLinks.createFromNestedArray([[40, 41]]);
-
-      const countAfter = await links.count();
-      assert.ok(countAfter > countBefore, 'Count should increase after creating links');
-    });
+      assert.deepEqual(await recursive.readAsNested('p'), [['p', 'x'], 'x']);
+      await assert.rejects(recursive.createFromNestedArray([[pair + 1000, 'c']]), /does not exist/);
+    } finally {
+      database.cleanup();
+    }
   });
 });

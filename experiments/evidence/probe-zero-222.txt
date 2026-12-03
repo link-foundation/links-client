@@ -1,0 +1,32 @@
+clink 2.2.2+53e50e582c0dfc95a7783fc364202a54eb468cf3
+## seed: point (1: 1 1), (2: 2 2) and (3: 1 2)
+$ clink () ((1 2)) --changes
+    () ((1: 1 2))
+    [exit 0]
+## 0 in the source position of a restriction
+$ clink ((($i: 0 $t)) (($i: 0 $t))) --changes
+    [exit 0]
+## 0 in the index position of a restriction
+$ clink (((0: $s $t)) ((0: $s $t))) --changes
+    [exit 0]
+## 0 in a substitution without auto-create
+$ clink () ((1 0)) --changes
+    () ((2: 1 0))
+    [exit 0]
+## 0 in a substitution with auto-create
+$ clink () ((1 0)) --changes
+    ((2: 1 0)) ((2: 1 0))
+    [exit 0]
+## self-loop by name and a two-cycle
+$ clink () ((loop: loop loop)) --changes
+    [exit 0]
+$ clink () ((a: b a) (b: a b)) --changes
+    [exit 0]
+## structure view stops on revisits
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    (1: 1 2)
+    (2: 1 0)
+    (loop: loop loop)
+    (a: b a)
+    (b: a b)
+    [exit 0]

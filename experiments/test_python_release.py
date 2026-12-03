@@ -27,10 +27,15 @@ class PythonReleaseTests(unittest.TestCase):
         steps = self.jobs["test-python"]["steps"]
         install = next(step for step in steps
                        if "dotnet tool install" in step.get("run", ""))
-        self.assertIn("clink --version 2.2.2", install["run"])
+        self.assertIn("clink --version 5.6.0", install["run"])
+        dotnet = next(step for step in steps
+                      if step.get("uses", "").startswith("actions/setup-dotnet@"))
+        self.assertEqual(dotnet["with"]["dotnet-version"], "10.0.x")
         integration = next(step for step in steps
                            if "pytest -m integration" in step.get("run", ""))
         self.assertFalse(integration.get("continue-on-error", False))
+        # A missing clink must fail the job instead of skipping the tests
+        self.assertEqual(integration["env"]["LINKS_CLIENT_REQUIRE_CLINK"], "1")
         self.assertIn("test-python", self.jobs["build"]["needs"])
 
     def test_built_wheel_is_imported_in_an_isolated_environment(self):

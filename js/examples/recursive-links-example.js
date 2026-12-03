@@ -1,73 +1,65 @@
-// Example demonstrating the RecursiveLinks API
+#!/usr/bin/env node
+/**
+ * The RecursiveLinks API: nested arrays and objects as links.
+ *
+ * - Arrays with two elements are doublets `(source target)`.
+ * - Longer arrays become explicit sequences, `(colors: sequence colors)`
+ *   followed by `(colors.1: colors red)`, `(colors.2: colors.1 green)`, ...
+ * - Strings are names and numbers are addresses.
+ *
+ * The notation helpers run without clink; storing needs clink 5.x and uses a
+ * database in a temporary directory.
+ */
+
 import RecursiveLinks from '../src/api/recursive-links.js';
+import { formatLink } from '../src/references.js';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
 
 async function main() {
   console.log('=== RecursiveLinks API Example ===\n');
 
-  // Create RecursiveLinks instance
-  const dbPath = path.join(process.cwd(), 'data', 'example-recursive.links');
-  const recursiveLinks = new RecursiveLinks(dbPath);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'links-client-recursive-'));
+  const recursiveLinks = new RecursiveLinks(path.join(dir, 'recursive.links'));
 
-  // Example 1: Create from nested array [[1, 2], [3, 4]]
-  console.log('--- Example 1: Nested Array ---');
-  const nestedArray = [[1, 2], [3, 4]];
-  console.log('Creating from nested array:', JSON.stringify(nestedArray));
+  try {
+    console.log('--- Links Notation ---');
+    const nested = { colors: ['red', 'green', 'blue'], pair: ['red', 'blue'] };
+    const notation = recursiveLinks.toLinksNotation(nested);
+    console.log(`${JSON.stringify(nested)} -> ${notation}`);
+    console.log(`${notation} -> ${JSON.stringify(recursiveLinks.parseLinksNotation(notation))}`);
+    // Unquoted digits are addresses; quoted ones are names
+    console.log(`(('1': 1 2)) -> ${JSON.stringify(recursiveLinks.parseLinksNotation("(('1': 1 2))"))}`);
 
-  const linkIds = await recursiveLinks.createFromNestedArray(nestedArray);
-  console.log('Created link IDs:', linkIds);
+    console.log('\n--- Storing Nested Objects ---');
+    console.log('Created:', await recursiveLinks.createFromNestedObject(nested));
+    console.log('colors holds', await recursiveLinks.readSequence('colors'));
 
-  const notation1 = recursiveLinks.toLinksNotation(nestedArray);
-  console.log('Links notation:', notation1);
-  console.log('Expected: ((1 2) (3 4))');
+    console.log('\n--- Storing Nested Arrays ---');
+    // The inner doublet is created first; the outer one refers to its address
+    console.log('Created:', await recursiveLinks.createFromNestedArray([['red', 'green'], [['red', 'green'], 'blue']]));
 
-  // Example 2: Create from nested object with references
-  console.log('\n--- Example 2: Nested Object with References ---');
-  const nestedObject = {
-    "1": [1, { "2": [5, 6] }, 3, 4]
-  };
-  console.log('Creating from nested object:', JSON.stringify(nestedObject));
+    console.log('\n--- Reading Cycles ---');
+    // A self-loop and a two-cycle are legal data and read back without looping
+    const links = recursiveLinks.getLinks();
+    await links.create(['loop', 'loop', 'loop']);
+    await links.create(['ping', 'pong', 'red']);
+    await links.update(['pong'], ['ping', 'blue']);
+    console.log('loop ->', JSON.stringify(await recursiveLinks.readAsNested('loop')));
+    console.log('ping ->', JSON.stringify(await recursiveLinks.readAsNested('ping')));
+    console.log('colors ->', JSON.stringify(await recursiveLinks.readAsNested('colors')));
 
-  const refMap = await recursiveLinks.createFromNestedObject(nestedObject);
-  console.log('Created reference map:', refMap);
-
-  const notation2 = recursiveLinks.toLinksNotationWithRefs(nestedObject);
-  console.log('Links notation with refs:', notation2);
-  console.log('Expected: (1: 1 (2: 5 6) 3 4)');
-
-  // Example 3: Parse Links notation
-  console.log('\n--- Example 3: Parse Links Notation ---');
-  const linksNotation = '((1 2) (3 4))';
-  console.log('Parsing notation:', linksNotation);
-
-  const parsed = recursiveLinks.parseLinksNotation(linksNotation);
-  console.log('Parsed result:', JSON.stringify(parsed));
-
-  // Example 4: Round-trip conversion
-  console.log('\n--- Example 4: Round-trip Conversion ---');
-  const original = [[7, 8], [9, 10]];
-  console.log('Original array:', JSON.stringify(original));
-
-  const toNotation = recursiveLinks.toLinksNotation(original);
-  console.log('To notation:', toNotation);
-
-  const backToArray = recursiveLinks.parseLinksNotation(toNotation);
-  console.log('Back to array:', JSON.stringify(backToArray));
-  console.log('Match:', JSON.stringify(original) === JSON.stringify(backToArray));
-
-  // Example 5: Read stored links as nested array
-  console.log('\n--- Example 5: Read as Nested Array ---');
-  const storedLinks = await recursiveLinks.readAsNestedArray();
-  console.log('All stored links as nested array:');
-  console.log(JSON.stringify(storedLinks.slice(0, 5), null, 2)); // Show first 5
-
-  // Example 6: Access underlying ILinks
-  console.log('\n--- Example 6: Using Underlying ILinks ---');
-  const ilinks = recursiveLinks.getLinks();
-  const count = await ilinks.count();
-  console.log(`Total links in database (via ILinks): ${count}`);
+    console.log('\n--- Stored Links ---');
+    console.log((await recursiveLinks.db.readAllLinks()).map(formatLink).join('\n'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 
   console.log('\n=== Example Complete ===');
 }
 
-main().catch(console.error);
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
