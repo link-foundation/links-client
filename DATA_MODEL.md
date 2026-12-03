@@ -62,7 +62,15 @@ doublets, or that lacks a marker a service needs, is rejected with an error.
 | Sequence of n elements | `(S: sequence S)`, `(S.1: S e1)`, `(S.2: S.1 e2)`, …, `(S.n: S.(n-1) en)` |
 
 `<hash>` is the first 12 hex digits of the SHA-256 of the item's JSON, so the
-same item gets the same name in every client. Lists with two elements become a
+same item gets the same name in every client. A parent of `null` / `None` (or
+`0`, the NULL address) stores a root item, without a placement link. Menu reads
+add `_itemId` (the item name), `_linkId` (the placement link, or the item name
+for a root item), `_parentId` (in the flat list) and `_ref` (see below) to the
+stored fields.
+
+`clearAllMenus` / `clear_all_menus` and `clearAllAuthData` /
+`clear_all_auth_data` delete every link in the database, type markers
+included; the markers are loaded again before the next write. Lists with two elements become a
 plain doublet `(source target)`; longer lists become an explicit sequence
 instead of a chain of anonymous links.
 
@@ -93,6 +101,8 @@ followed once:
 - `Any` (`ANY`) is the variable `$any`. It matches every reference.
 - Reads use the universal form `((($i: $s $t)) (($i: $s $t)))`; creates,
   updates and deletes are restriction/substitution pairs.
+- `update` and `delete` act on the first link that matches the restriction, as
+  in 1.x; `count` and `each` see every match.
 
 ## clink behaviour the clients depend on
 

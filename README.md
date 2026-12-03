@@ -1,21 +1,27 @@
 # links-client
 
-Client library for [link-cli](https://github.com/link-foundation/link-cli) — implementation of Links Theory database.
+Client library for [link-cli](https://github.com/link-foundation/link-cli)
+(`clink`), a database based on Links Theory.
 
-Available in **JavaScript** and **Python**.
+Available in **JavaScript**, **Python** and **Rust**.
 
 ## Language Implementations
 
-This repository contains implementations in multiple languages:
+- **[JavaScript/Node.js](js/)**: see [js/README.md](js/README.md)
+- **[Python](python/)**: see [python/README.md](python/README.md)
+- **[Rust](rust/)**: see [rust/README.md](rust/README.md)
 
-- **[JavaScript/Node.js](js/)** - See [js/README.md](js/README.md) for JavaScript-specific documentation
-- **[Python](python/)** - See [python/README.md](python/README.md) for Python-specific documentation
+All three store data the same way, so a database written by one client can be
+read by the others. The model is described in [DATA_MODEL.md](DATA_MODEL.md):
+references are names first, type markers such as `menu-item` and `user` are
+links loaded from a `types.lino` file, and no number carries a type meaning.
 
 ## Quick Start
 
 ### Prerequisites
 
-Install link-cli globally:
+The clients need clink 5.x (CI uses 5.6.0, which runs on .NET 10):
+
 ```bash
 dotnet tool install --global clink
 ```
@@ -32,15 +38,22 @@ import { LinkDBService } from '@link-foundation/links-client';
 
 const db = new LinkDBService('/path/to/database.links');
 
-// Create a link
-const link = await db.createLink(100, 200);
-console.log(link); // { id: 1, source: 100, target: 200 }
+// Load the type markers (type, menu-item, user, ...) once per database
+await db.ensureTypes();
 
-// Read all links
-const links = await db.readAllLinks();
+// Named instances: (home: menu-item home), (about: menu-item about)
+await db.createInstance('menu-item', 'home');
+await db.createInstance('menu-item', 'about');
 
-// Delete a link
-await db.deleteLink(1);
+// An anonymous link between two names; clink assigns the address
+const link = await db.createLink('about', 'home');
+console.log(link); // { id: 9, source: 'about', target: 'home' }
+
+// Find links by source and/or target
+const children = await db.findLinks({ target: 'home' });
+
+// Delete by name or address; links that refer to `home` are deleted too
+await db.deleteLink('home');
 ```
 
 ### Python
@@ -55,55 +68,81 @@ from links_client import LinkDBService
 
 db = LinkDBService('/path/to/database.links')
 
-# Create a link
-link = db.create_link(100, 200)
-print(link)  # {'id': 1, 'source': 100, 'target': 200}
+db.ensure_types()
+db.create_instance('menu-item', 'home')
+db.create_instance('menu-item', 'about')
 
-# Read all links
-links = db.read_all_links()
+link = db.create_link('about', 'home')
+print(link)  # {'id': 9, 'source': 'about', 'target': 'home'}
 
-# Delete a link
-db.delete_link(1)
+children = db.find_links(target='home')
+
+db.delete_link('home')
 ```
 
 ## Features
 
-Both implementations provide:
+Each implementation provides:
 
-- **LinkDBService** - Core database operations (CRUD for links)
-- **MenuStorageService** - Store and retrieve menu configurations
-- **AuthStorageService** - Store authentication data (users, tokens, passwords)
+- **LinkDBService**: create, read, update and delete links by name or address
+- **MenuStorageService**: store menus as graphs (several parents and cycles are allowed)
+- **AuthStorageService**: store users, tokens and passwords
+- **ILinks**: flat API (`count`, `each`, `create`, `update`, `delete`) with the
+  `Any` variable and the `Null` address
+- **RecursiveLinks**: convert nested arrays and objects to links, sequences and
+  links notation
 
 ## Repository Structure
 
 ```
 links-client/
-├── js/                 # JavaScript/Node.js implementation
-│   ├── src/           # Source code
+├── js/                # JavaScript/Node.js implementation
+│   ├── src/           # Source code (types.lino holds the type markers)
 │   ├── examples/      # Usage examples
 │   ├── tests/         # Test suite
 │   ├── docs/          # Documentation
-│   └── package.json   # NPM package configuration
+│   └── package.json
 ├── python/            # Python implementation
 │   ├── links_client/  # Package source code
 │   ├── examples/      # Usage examples
 │   ├── tests/         # Test suite
-│   ├── docs/          # Documentation
-│   └── pyproject.toml # Python package configuration
+│   └── pyproject.toml
+├── rust/              # Rust implementation
+│   ├── src/           # Crate source code
+│   ├── examples/      # Usage examples
+│   ├── tests/         # Test suite
+│   └── Cargo.toml
+├── DATA_MODEL.md      # How data is stored in clink
+├── UNIVERSAL_API.md   # ILinks and RecursiveLinks APIs
 ├── README.md          # This file
 └── LICENSE            # The Unlicense
-
 ```
 
 ## Documentation
 
-- JavaScript documentation: [js/docs/](js/docs/)
-- Python documentation: [python/docs/](python/docs/)
+- Data model and clink behaviour: [DATA_MODEL.md](DATA_MODEL.md)
+- ILinks and RecursiveLinks: [UNIVERSAL_API.md](UNIVERSAL_API.md)
+- JavaScript: [js/README.md](js/README.md) and [js/docs/](js/docs/)
+- Python: [python/README.md](python/README.md)
+- Rust: [rust/README.md](rust/README.md)
 
 ## Examples
 
-- JavaScript examples: [js/examples/](js/examples/)
-- Python examples: [python/examples/](python/examples/)
+- JavaScript: [js/examples/](js/examples/)
+- Python: [python/examples/](python/examples/)
+- Rust: [rust/examples/](rust/examples/)
+
+## Tests
+
+In JavaScript and Python, the tests that talk to clink run only when clink 5.x
+is installed; otherwise they are skipped with a warning. Set
+`LINKS_CLIENT_REQUIRE_CLINK=1` (as CI does) to make a missing or older clink
+fail the run.
+
+```bash
+cd js && npm test
+cd python && pytest && pytest -m integration
+```
 
 ## License
 

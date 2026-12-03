@@ -1,66 +1,89 @@
 # LinkDB Services
 
-Services for integrating link-cli (clink) database with the DronDoc backend.
+Services that use [link-cli](https://github.com/link-foundation/link-cli)
+(`clink`) as a database.
 
 ## Overview
 
-This directory contains services for using [link-cli](https://github.com/link-foundation/link-cli) as a database backend for storing:
-- Hierarchical data structures (menu configurations)
-- Authentication data (users, tokens, passwords)
+The services in `src/services/` store:
+
+- links between named references (`LinkDBService`)
+- menu configurations (`MenuStorageService`)
+- authentication data: users, tokens and passwords (`AuthStorageService`)
+
+The link shapes are described in [DATA_MODEL.md](../../DATA_MODEL.md).
+References are names first; addresses (positive integers) are used only for
+anonymous links. Type markers such as `menu-item` and `user` are links loaded
+from [`src/types.lino`](../src/types.lino); no number has a type meaning.
 
 ## Services
 
 ### link-db-service.js
 
-Low-level wrapper for link-cli command execution.
-
-**Note**: This service is shared by both MenuStorageService and AuthStorageService.
-
-**Purpose**: Execute link-cli queries and manage basic link operations.
-
-**Usage**:
+Wrapper around the `clink` command. Both `MenuStorageService` and
+`AuthStorageService` use it.
 
 ```javascript
-import LinkDBService from './link-db-service.js';
+import { LinkDBService } from '@link-foundation/links-client';
 
 const db = new LinkDBService('/path/to/database.links');
 
-// Create a link
-const link = await db.createLink(100, 200);
-console.log(link); // { id: 1, source: 100, target: 200 }
+// Load the type markers (type, menu-item, user, token, password, sequence)
+await db.ensureTypes();
 
-// Read all links
+// Named instances: (home: menu-item home), (about: menu-item about)
+await db.createInstance('menu-item', 'home');
+await db.createInstance('menu-item', 'about');
+
+// Anonymous link; clink assigns the address
+const link = await db.createLink('about', 'home');
+console.log(link); // { id: 9, source: 'about', target: 'home' }
+
+// Named link: (about-home: about home)
+// await db.createNamedLink('about-home', 'about', 'home');
+
 const links = await db.readAllLinks();
+const home = await db.readLink('home');            // { id: 'home', source: 'menu-item', target: 'home' }
+const toHome = await db.findLinks({ target: 'home' });
+const items = await db.getInstances('menu-item');  // the links (home: menu-item home) and (about: menu-item about)
 
-// Read specific link
-const link = await db.readLink(1);
+await db.updateLink(link.id, 'home', 'about');     // keeps the id; returns null if the link is gone
 
-// Update link
-await db.updateLink(1, 150, 250);
-
-// Delete link
-await db.deleteLink(1);
+// Deletes cascade: links that refer to `home` are deleted too
+await db.deleteLink('home');                       // true
 ```
+
+Notes:
+
+- `createLink` returns the existing link if the pair is already stored,
+  because doublets are unique.
+- `createNamedLink` refuses a name that is in use with another pair, and a
+  pair that already belongs to another link.
+- If an update moves a link onto a pair that another link already has, clink
+  merges the two, and `updateLink` returns the surviving link.
+- `clearDatabase()` deletes every link, including the type markers.
+  `removeDatabase()` removes the database file and its `.names.links` and
+  `.lock` side files.
+- Options: `new LinkDBService(dbPath, { typesPath, clinkPath, autoCreateMissingReferences })`.
 
 ### menu-storage-service.js
 
-High-level service for storing menu configurations using link-cli.
+Stores menu trees.
 
-**Purpose**: Store and retrieve hierarchical menu structures with link-cli database.
-
-**Architecture**:
-- Links store parent-child relationships: `(menuItemId, parentId)`
-- JSON files store actual menu item data
-- Parent ID of 0 means root-level menu item
-
-**Usage**:
+- Each item is a named instance `(menu-item-<hash>: menu-item menu-item-<hash>)`.
+- `(child parent)` places an item below a parent. A root item has no parent
+  link.
+- The item fields are stored in JSON files in `dataDir`.
+- An item may have several parents, and menus may contain cycles.
 
 ```javascript
-import MenuStorageService from './menu-storage-service.js';
+import { MenuStorageService } from '@link-foundation/links-client';
 
-const menuStorage = new MenuStorageService();
+const menuStorage = new MenuStorageService({
+  dbPath: '/path/to/menu.links',
+  dataDir: '/path/to/menu-items'
+});
 
-// Store a menu structure
 const menu = [
   {
     label: 'Dashboard',
@@ -73,204 +96,62 @@ const menu = [
   }
 ];
 
-await menuStorage.storeMenuStructure(menu, 0);
+// Store the tree; returns the names of the top-level items
+const [dashboard] = await menuStorage.storeMenuStructure(menu);
 
-// Retrieve menu structure
-const retrievedMenu = await menuStorage.getMenuStructure(0);
+// Store one item below a parent (the parent must exist); returns its name
+const help = await menuStorage.storeMenuItem({ label: 'Help', to: '/help' }, dashboard);
 
-// Get all items (flat list)
+// The whole menu, or the items below one parent
+const retrievedMenu = await menuStorage.getMenuStructure();
+const below = await menuStorage.getMenuStructure(dashboard);
+
+// One entry per placement, with _parentId (null for root items)
 const allItems = await menuStorage.getAllMenuItems();
 
-// Delete a menu item and its children
-await menuStorage.deleteMenuItem(itemId);
+// Delete an item and every item below it (false for names that are not menu items)
+await menuStorage.deleteMenuItem(dashboard);
 
-// Clear all menus
+// Delete every link in the database (type markers included) and the item files
 await menuStorage.clearAllMenus();
 
-// Get statistics
 const stats = await menuStorage.getStatistics();
-// { totalLinks: 10, totalFiles: 10, rootItems: 3 }
+// { totalLinks, totalFiles, rootItems }
 ```
 
-## Data Model
+The parent argument is an item name. `null` or no argument means a root item;
+`0` is also accepted for root.
 
-### Link Structure
-
-Each link represents a menu item relationship:
-
-```
-(id: menuItemId, parentId)
-```
-
-Example:
-```
-(1: 123456, 0)      # Menu item 123456 at root level
-(2: 789012, 123456) # Menu item 789012 is child of 123456
-```
-
-### File Structure
-
-Menu item data is stored in JSON files:
-
-```
-backend/monolith/data/menu-items/
-├── 123456.json
-├── 789012.json
-└── ...
-```
-
-Each file contains:
-
-```json
-{
-  "label": "Dashboard",
-  "icon": "pi pi-home",
-  "to": "/dashboard"
-}
-```
-
-### Item ID Generation
-
-Item IDs are generated from content hash:
-
-```javascript
-const itemId = generateItemId(menuItem);
-// SHA-256 hash of JSON string, first 8 chars, converted to number
-```
-
-This ensures:
-- **Deterministic**: Same content → same ID
-- **Collision-resistant**: Different content → different IDs
-- **Portable**: IDs don't depend on insertion order
-
-## link-cli Queries
-
-### Basic Queries
-
-**Create a link**:
-```javascript
-await db.executeQuery('() ((100 0))', { changes: true });
-// Creates link: (1: 100 0)
-```
-
-**Read all links**:
-```javascript
-await db.executeQuery('((($i: $s $t)) (($i: $s $t)))', { after: true });
-// Returns all links
-```
-
-**Read links by parent**:
-```javascript
-await db.executeQuery('((($i: $s 0)) (($i: $s 0)))', { after: true });
-// Returns all root-level items (parent = 0)
-```
-
-**Update a link**:
-```javascript
-await db.executeQuery('(((1: 100 0)) ((1: 150 0)))', { changes: true });
-// Updates link 1
-```
-
-**Delete a link**:
-```javascript
-await db.executeQuery('(((1: $s $t)) ())', { changes: true });
-// Deletes link 1
-```
-
-## Error Handling
-
-Both services throw errors on failure:
-
-```javascript
-try {
-  await menuStorage.storeMenuItem(item, parentId);
-} catch (error) {
-  console.error('Failed to store menu item:', error.message);
-  // Handle error
-}
-```
-
-Common errors:
-- `LinkDB query failed`: link-cli command execution failed
-- `Failed to parse created link`: Unexpected output format
-- `Failed to save menu configuration`: File system error
-
-## Performance
-
-### Optimization Tips
-
-1. **Batch operations**: Use `storeMenuStructure()` instead of multiple `storeMenuItem()` calls
-2. **Cache results**: Cache retrieved menu structures to reduce queries
-3. **Lazy loading**: Load submenu items on demand
-4. **Async operations**: All methods are async, use `Promise.all()` for parallel operations
-
-### Benchmarks
-
-Approximate performance (on typical system):
-
-- Create single link: ~50ms
-- Read all links: ~30ms
-- Store menu structure (10 items): ~500ms
-- Retrieve menu structure (10 items): ~300ms
-
-## Testing
-
-Test scripts are available in `experiments/`:
-
-```bash
-# Test LinkDBService directly
-node experiments/test-linkdb-direct.js
-
-# Test MenuStorageService
-node experiments/test-linkdb-menu.js
-```
-
-## Dependencies
-
-- **link-cli (clink)**: Must be installed globally
-- **Node.js**: ES modules support
-- **File system**: For JSON storage
-
-## Installation
-
-1. Install link-cli:
-   ```bash
-   dotnet tool install --global clink
-   ```
-
-2. Verify installation:
-   ```bash
-   clink --version
-   ```
-
-3. Services are ready to use!
+`getMenuStructure` returns the stored item fields plus `_itemId` (the item
+name) and `_linkId` (the item name for a root item, or the address of the
+`(child parent)` link). An item that appears again under another parent, or
+in a cycle, is returned with `_ref: true` and without its children.
 
 ### auth-storage-service.js
 
-High-level service for storing authentication data using link-cli.
+Stores users, tokens and passwords. The database is `{dataDir}/auth.links`;
+the entity fields are stored in JSON files in `{dataDir}/users`,
+`{dataDir}/tokens` and `{dataDir}/passwords`.
 
-**Purpose**: Store and retrieve users, tokens, and passwords with link-cli database.
-
-**Architecture**:
-- Links store entity types and relationships
-- JSON files store actual authentication data
-- Supports cascade deletion (user → tokens, passwords)
-
-**Usage**:
+| Entity | Links |
+| --- | --- |
+| User | `(user_<n>: user user_<n>)` |
+| Token | `(token_<n>: token token_<n>)` and `(token_<n> user_<n>)` |
+| Password | `(pwd_<n>: password pwd_<n>)` and `(pwd_<n> user_<n>)` |
 
 ```javascript
-import AuthStorageService from './auth-storage-service.js';
+import { AuthStorageService } from '@link-foundation/links-client';
 
-const authStorage = new AuthStorageService();
+const authStorage = new AuthStorageService({ dataDir: '/path/to/auth-data' });
 
-// Create a user
 const user = await authStorage.createUser({
   username: 'alice',
   email: 'alice@example.com',
   profile: { firstName: 'Alice', lastName: 'Smith' }
 });
+// { username, email, profile, userId: 'user_…', createdAt }
 
-// Set password
+// Replaces any existing password of the user
 await authStorage.setPassword(user.userId, {
   hash: 'hashed_password',
   salt: 'random_salt',
@@ -278,47 +159,136 @@ await authStorage.setPassword(user.userId, {
   iterations: 100000
 });
 
-// Create API token
 const token = await authStorage.createToken(user.userId, {
-  apiKey: 'sk_live_abc123...',
+  apiKey: 'api_key_12345',
   permissions: ['read', 'write'],
-  expiresAt: '2025-12-06T10:30:00.000Z',
   description: 'Admin token'
 });
 
-// Find user
 const foundUser = await authStorage.findUserByUsername('alice');
+const owner = await authStorage.findTokenByApiKey('api_key_12345');
 
-// Delete user (cascade deletes tokens and passwords)
+// Deletes the user with its tokens and passwords
 await authStorage.deleteUser(user.userId);
 ```
 
+## link-cli Queries
+
+`executeQuery(query, { before, changes, after, trace, autoCreateMissingReferences })`
+runs `clink` with the matching flags and returns its output. The output can be
+parsed with `parseLinks` (for `after`) or `parseChanges` (for `changes`). The
+service methods above build these queries; use `executeQuery` directly only for
+queries they do not cover.
+
+Outputs below are from clink 5.6.0, after creating `home` and `about` as above.
+
+**Create a named link** (missing references are created as points):
+
+```javascript
+await db.executeQuery('() ((home: menu-item home))', { changes: true, autoCreateMissingReferences: true });
+// () ((home: menu-item home))
+```
+
+**Create an anonymous link**:
+
+```javascript
+await db.executeQuery('() ((about home))', { changes: true });
+// () ((5: about home))
+```
+
+**Read all links**:
+
+```javascript
+await db.executeQuery('((($i: $s $t)) (($i: $s $t)))', { after: true });
+```
+
+**Read links by target** (`$s`, `$t` and `$i` are variables):
+
+```javascript
+await db.executeQuery('((($i: $s home)) (($i: $s home)))', { changes: true });
+// ((home: menu-item home)) ((home: menu-item home))
+// ((5: about home)) ((5: about home))
+```
+
+**Update a link**:
+
+```javascript
+await db.executeQuery('(((5: about home)) ((5: home about)))', { changes: true });
+// ((5: about home)) ((5: home about))
+```
+
+**Delete a link**:
+
+```javascript
+await db.executeQuery('(((5: $s $t)) ())', { changes: true });
+// ((5: home about)) ()
+```
+
+Names made only of digits must be quoted (`'1'`), otherwise clink reads them
+as addresses; `formatReference` and `formatLink` do this. A name that does not
+exist, used as the index of a restriction, matches every link, so check that a
+name exists before you update or delete by it. See
+[DATA_MODEL.md](../../DATA_MODEL.md#clink-behaviour-the-clients-depend-on).
+
+## Error Handling
+
+The services throw on failure:
+
+```javascript
+try {
+  await menuStorage.storeMenuItem(item, parentId);
+} catch (error) {
+  console.error('Failed to store menu item:', error.message);
+}
+```
+
+Common errors:
+
+- `LinkDB not available: clink command not found. Please install link-cli.`
+- `LinkDB query failed: …`: clink exited with an error
+- `Parent menu item … does not exist`
+- `User … not found`: a token or password for a missing user
+- `Link names must not start with "$" …` and `… 0 is NULL ("no link") in clink
+  and cannot be stored …`: invalid references
+- `… missing type marker(s) …`: the `typesPath` file lacks a marker a service needs
+
+## Performance
+
+- Each method call starts one or more `clink` processes, so prefer calls
+  that write many links at once: `storeMenuStructure()` writes a whole tree
+  with one query, and `createLinks()` writes several links with one query.
+- Cache menu structures that you read often.
+
+## Testing
+
+```bash
+npm test
+```
+
+Tests that need clink are skipped with a warning when clink 5.x is not
+installed; `LINKS_CLIENT_REQUIRE_CLINK=1` makes them fail instead. The scripts
+in `examples/` run against temporary databases.
+
+## Dependencies
+
+- clink 5.x (`dotnet tool install --global clink`; CI uses 5.6.0 on .NET 10).
+  `clink --version` shows the installed version.
+- Node.js 18 or newer
+- File system access for the JSON data files
+
 ## Integration
 
-These services are used by:
+The services are used by the Express routers in `src/api/`:
 
-- `api/routes/menuConfigLinkDB.js`: API routes for menu configuration
-- `api/routes/authDataLinkDB.js`: API routes for authentication data (Issue #2178)
-- Frontend menu components: Via API calls
-- Authentication system: Via API calls
-
-## Future Enhancements
-
-- [ ] Transaction support for atomic operations
-- [ ] Connection pooling for better performance
-- [ ] Query caching layer
-- [ ] Migration tools from JSON to link-cli
-- [ ] Backup and restore utilities
-- [ ] Performance monitoring and metrics
+- `menu-config-routes.js`: menu configuration routes, see
+  [LINKDB_INTEGRATION.md](LINKDB_INTEGRATION.md)
+- `auth-data-routes.js`: authentication data routes, see
+  [AUTH_LINKDB_INTEGRATION.md](AUTH_LINKDB_INTEGRATION.md)
 
 ## References
 
-- link-cli repository: https://github.com/link-foundation/link-cli
-- Issue #1800: Menu database integration
-- Issue #2178: Authentication data storage with Links Theory
-- Menu storage documentation: `/docs/LINKDB_INTEGRATION.md`
-- Authentication storage documentation: `/docs/AUTH_LINKDB_INTEGRATION.md`
-
----
-
-**Last Updated**: 2025-11-02
+- link-cli: https://github.com/link-foundation/link-cli
+- [DATA_MODEL.md](../../DATA_MODEL.md)
+- [LINKDB_INTEGRATION.md](LINKDB_INTEGRATION.md)
+- [AUTH_LINKDB_INTEGRATION.md](AUTH_LINKDB_INTEGRATION.md)
+- [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md)
