@@ -11,28 +11,24 @@ const __dirname = path.dirname(__filename);
 
 // Data directories for storing authentication data
 const DATA_DIR = path.join(__dirname, '../../../data/auth-data');
-const USERS_DIR = path.join(DATA_DIR, 'users');
-const TOKENS_DIR = path.join(DATA_DIR, 'tokens');
-const PASSWORDS_DIR = path.join(DATA_DIR, 'passwords');
-const AUTH_DB_FILE = path.join(DATA_DIR, 'auth.links');
 
-// Type identifiers for links
-const USER_TYPE_ID = 2000;      // Links of type (userId 2000) represent users
-const TOKEN_LINK_PARENT = 3000; // Parent for token links (tokenId userId)
-const PASSWORD_LINK_PARENT = 4000; // Parent for password links (passwordId userId)
+/** Type markers of the stored entities, defined in types.lino. */
+export const USER_TYPE = 'user';
+export const TOKEN_TYPE = 'token';
+export const PASSWORD_TYPE = 'password';
 
 /**
  * AuthStorageService - Store authentication data using link-cli
  *
  * Architecture:
- * - Link-cli stores relationships between entities
+ * - Link-cli stores entities and relationships between them
  * - File system stores the actual data (JSON files)
- * - Links represent entity types and relationships
+ * - Links are named after the entities they stand for
  *
- * Link schemas:
- * 1. Users: (userId 2000) - represents a user entity
- * 2. Tokens: (tokenId userId) - token belongs to user
- * 3. Passwords: (passwordId userId) - password belongs to user
+ * Link schemas (names, not numbers; the markers come from types.lino):
+ * 1. Users: (user_42: user user_42) - an instance of the `user` marker
+ * 2. Tokens: (token_7: token token_7) and (token_7 user_42) - token belongs to user
+ * 3. Passwords: (pwd_9: password pwd_9) and (pwd_9 user_42) - password belongs to user
  *
  * File storage:
  * - data/auth-data/users/{userId}.json - user profile data
@@ -40,16 +36,32 @@ const PASSWORD_LINK_PARENT = 4000; // Parent for password links (passwordId user
  * - data/auth-data/passwords/{passwordId}.json - hashed password data
  */
 class AuthStorageService {
-  constructor() {
-    this.linkDB = new LinkDBService(AUTH_DB_FILE);
-    this.ensureDataDirectories();
+  /**
+   * @param {object} [options] - Options
+   * @param {LinkDBService} [options.linkDB] - Link database to use
+   * @param {string} [options.dataDir] - Directory for auth.links and the JSON files
+   * @param {string} [options.dbPath] - Database file, defaults to {dataDir}/auth.links
+   * @param {string} [options.typesPath] - .lino file with the type markers
+   */
+  constructor(options = {}) {
+    this.dataDir = options.dataDir ?? DATA_DIR;
+    this.usersDir = path.join(this.dataDir, 'users');
+    this.tokensDir = path.join(this.dataDir, 'tokens');
+    this.passwordsDir = path.join(this.dataDir, 'passwords');
+    this.linkDB = options.linkDB ?? new LinkDBService(
+      options.dbPath ?? path.join(this.dataDir, 'auth.links'),
+      { typesPath: options.typesPath }
+    );
+    this.linkDB.requireTypes([USER_TYPE, TOKEN_TYPE, PASSWORD_TYPE]);
+    this._directoriesReady = this.ensureDataDirectories();
+    this._directoriesReady.catch(() => {});
   }
 
   /**
    * Ensure all data directories exist
    */
   async ensureDataDirectories() {
-    const dirs = [DATA_DIR, USERS_DIR, TOKENS_DIR, PASSWORDS_DIR];
+    const dirs = [this.dataDir, this.usersDir, this.tokensDir, this.passwordsDir];
 
     for (const dir of dirs) {
       try {
@@ -62,7 +74,7 @@ class AuthStorageService {
   }
 
   /**
-   * Generate a stable ID from content
+   * Generate a unique ID from content, used as the link name
    * @param {object} content - Content object
    * @param {string} prefix - ID prefix (e.g., 'user', 'token', 'pwd')
    * @returns {string} - Unique ID
@@ -74,14 +86,9 @@ class AuthStorageService {
     return prefix ? `${prefix}_${numericId}` : numericId.toString();
   }
 
-  /**
-   * Convert string ID to numeric for link storage
-   * @param {string} id - String ID
-   * @returns {number} - Numeric ID
-   */
-  idToNumber(id) {
-    const hash = crypto.createHash('sha256').update(id).digest('hex');
-    return parseInt(hash.substring(0, 8), 16) % 1000000000;
+  _dataFile(dir, id) {
+    // Ids can come from requests: keep them inside the data directory
+    return path.join(dir, `${encodeURIComponent(String(id))}.json`);
   }
 
   /**
@@ -91,8 +98,8 @@ class AuthStorageService {
    * @param {object} data - Data to save
    */
   async saveData(dir, id, data) {
-    const filePath = path.join(dir, `${id}.json`);
-    await fs.writeFile(filePath, JSON.stringify(data, null, 2), 'utf-8');
+    await this._directoriesReady;
+    await fs.writeFile(this._dataFile(dir, id), JSON.stringify(data, null, 2), 'utf-8');
   }
 
   /**
@@ -103,8 +110,7 @@ class AuthStorageService {
    */
   async loadData(dir, id) {
     try {
-      const filePath = path.join(dir, `${id}.json`);
-      const data = await fs.readFile(filePath, 'utf-8');
+      const data = await fs.readFile(this._dataFile(dir, id), 'utf-8');
       return JSON.parse(data);
     } catch (error) {
       if (error.code === 'ENOENT') {
@@ -112,6 +118,61 @@ class AuthStorageService {
       }
       throw error;
     }
+  }
+
+  async _removeFile(dir, id, kind) {
+    try {
+      await fs.unlink(this._dataFile(dir, id));
+      logger.info({ [kind]: id }, `${kind} deleted`);
+    } catch (error) {
+      logger.warn({ [kind]: id, error: error.message }, `Failed to delete ${kind} data file`);
+    }
+  }
+
+  /**
+   * Store an instance `(id: type id)` and, when owned, the relation `(id owner)`.
+   * @param {string} type - Type marker
+   * @param {string} id - Instance name
+   * @param {string|null} owner - Owning user, if any
+   */
+  async _storeEntity(type, id, owner = null) {
+    await this.linkDB.ensureTypes();
+    if (owner !== null) {
+      const user = await this.linkDB.readLink(owner);
+      if (!user || user.source !== USER_TYPE || user.target !== owner) {
+        throw new Error(`User ${owner} not found`);
+      }
+    }
+    const links = [{ id, source: type, target: id }];
+    if (owner !== null) links.push({ source: id, target: owner });
+    await this.linkDB.createLinks(links);
+  }
+
+  /**
+   * Delete an entity link and the relations that refer to it.
+   * @param {string} id - Entity name
+   */
+  async _deleteEntity(id) {
+    // clink deletes the links that refer to a deleted link; sweep any left over
+    await this.linkDB.deleteLink(id);
+    const leftovers = (await this.linkDB.readAllLinks()).filter(link => link.source === id || link.target === id);
+    for (const link of leftovers) {
+      await this.linkDB.deleteLink(link.id);
+    }
+  }
+
+  /**
+   * Names of the instances of `type` that belong to `owner`.
+   * @param {string} type - Type marker
+   * @param {string} owner - User name
+   * @returns {Promise<Array<string>>} - Entity names
+   */
+  async _ownedBy(type, owner) {
+    const links = await this.linkDB.readAllLinks();
+    const instances = new Set((await this.linkDB.getInstances(type, links)).map(link => link.id));
+    return links
+      .filter(link => link.target === owner && instances.has(link.source) && link.id !== link.source)
+      .map(link => link.source);
   }
 
   // ==================== USER OPERATIONS ====================
@@ -123,15 +184,14 @@ class AuthStorageService {
    */
   async createUser(userData) {
     const userId = this.generateId(userData, 'user');
-    const userIdNumeric = this.idToNumber(userId);
 
     // Save user data to file
     const userDataWithId = { ...userData, userId, createdAt: new Date().toISOString() };
-    await this.saveData(USERS_DIR, userId, userDataWithId);
+    await this.saveData(this.usersDir, userId, userDataWithId);
 
-    // Create link: (userId, USER_TYPE_ID)
+    // Create link: (userId: user userId)
     try {
-      await this.linkDB.createLink(userIdNumeric, USER_TYPE_ID);
+      await this._storeEntity(USER_TYPE, userId);
       logger.info({ userId }, 'User created in link database');
     } catch (error) {
       logger.error({ userId, error: error.message }, 'Failed to create user link');
@@ -147,31 +207,21 @@ class AuthStorageService {
    * @returns {Promise<object|null>} - User data or null
    */
   async getUser(userId) {
-    return await this.loadData(USERS_DIR, userId);
+    return await this.loadData(this.usersDir, userId);
   }
 
   /**
-   * Get all users
+   * Get all users: one entry per `user` instance in the link database
    * @returns {Promise<Array<object>>} - Array of users
    */
   async getAllUsers() {
-    const allLinks = await this.linkDB.readAllLinks();
-    const userLinks = allLinks.filter(link => link.target === USER_TYPE_ID);
+    const userLinks = await this.linkDB.getInstances(USER_TYPE);
 
     const users = [];
     for (const link of userLinks) {
-      try {
-        const files = await fs.readdir(USERS_DIR);
-        for (const file of files) {
-          if (file.endsWith('.json')) {
-            const userData = await this.loadData(USERS_DIR, file.replace('.json', ''));
-            if (userData) {
-              users.push(userData);
-            }
-          }
-        }
-      } catch (error) {
-        logger.warn({ error: error.message }, 'Error reading users directory');
+      const userData = await this.loadData(this.usersDir, link.id);
+      if (userData) {
+        users.push(userData);
       }
     }
 
@@ -197,7 +247,7 @@ class AuthStorageService {
       updatedAt: new Date().toISOString()
     };
 
-    await this.saveData(USERS_DIR, userId, updatedUser);
+    await this.saveData(this.usersDir, userId, updatedUser);
     logger.info({ userId }, 'User updated');
 
     return updatedUser;
@@ -209,8 +259,6 @@ class AuthStorageService {
    * @returns {Promise<boolean>} - Success
    */
   async deleteUser(userId) {
-    const userIdNumeric = this.idToNumber(userId);
-
     // Delete user's tokens
     const userTokens = await this.getUserTokens(userId);
     for (const token of userTokens) {
@@ -224,21 +272,10 @@ class AuthStorageService {
     }
 
     // Delete user link
-    const allLinks = await this.linkDB.readAllLinks();
-    const userLink = allLinks.find(link => link.source === userIdNumeric && link.target === USER_TYPE_ID);
-
-    if (userLink) {
-      await this.linkDB.deleteLink(userLink.id);
-    }
+    await this._deleteEntity(userId);
 
     // Delete user data file
-    try {
-      const filePath = path.join(USERS_DIR, `${userId}.json`);
-      await fs.unlink(filePath);
-      logger.info({ userId }, 'User deleted');
-    } catch (error) {
-      logger.warn({ userId, error: error.message }, 'Failed to delete user data file');
-    }
+    await this._removeFile(this.usersDir, userId, 'userId');
 
     return true;
   }
@@ -253,8 +290,6 @@ class AuthStorageService {
    */
   async createToken(userId, tokenData) {
     const tokenId = this.generateId(tokenData, 'token');
-    const tokenIdNumeric = this.idToNumber(tokenId);
-    const userIdNumeric = this.idToNumber(userId);
 
     // Save token data to file
     const tokenDataWithId = {
@@ -263,14 +298,15 @@ class AuthStorageService {
       userId,
       createdAt: new Date().toISOString()
     };
-    await this.saveData(TOKENS_DIR, tokenId, tokenDataWithId);
+    await this.saveData(this.tokensDir, tokenId, tokenDataWithId);
 
-    // Create link: (tokenId, userId)
+    // Create links: (tokenId: token tokenId) and (tokenId userId)
     try {
-      await this.linkDB.createLink(tokenIdNumeric, userIdNumeric);
+      await this._storeEntity(TOKEN_TYPE, tokenId, userId);
       logger.info({ tokenId, userId }, 'Token created in link database');
     } catch (error) {
       logger.error({ tokenId, userId, error: error.message }, 'Failed to create token link');
+      await this._removeFile(this.tokensDir, tokenId, 'tokenId');
       throw error;
     }
 
@@ -283,34 +319,22 @@ class AuthStorageService {
    * @returns {Promise<object|null>} - Token data or null
    */
   async getToken(tokenId) {
-    return await this.loadData(TOKENS_DIR, tokenId);
+    return await this.loadData(this.tokensDir, tokenId);
   }
 
   /**
-   * Get all tokens for a user
+   * Get all tokens for a user: tokens linked to the user by `(tokenId userId)`
    * @param {string} userId - User ID
    * @returns {Promise<Array<object>>} - Array of tokens
    */
   async getUserTokens(userId) {
-    const userIdNumeric = this.idToNumber(userId);
-    const allLinks = await this.linkDB.readAllLinks();
-    const tokenLinks = allLinks.filter(link => link.target === userIdNumeric);
-
     const tokens = [];
-    try {
-      const files = await fs.readdir(TOKENS_DIR);
-      for (const file of files) {
-        if (file.endsWith('.json')) {
-          const tokenData = await this.loadData(TOKENS_DIR, file.replace('.json', ''));
-          if (tokenData && tokenData.userId === userId) {
-            tokens.push(tokenData);
-          }
-        }
+    for (const tokenId of await this._ownedBy(TOKEN_TYPE, userId)) {
+      const tokenData = await this.loadData(this.tokensDir, tokenId);
+      if (tokenData) {
+        tokens.push(tokenData);
       }
-    } catch (error) {
-      logger.warn({ error: error.message }, 'Error reading tokens directory');
     }
-
     return tokens;
   }
 
@@ -320,24 +344,11 @@ class AuthStorageService {
    * @returns {Promise<boolean>} - Success
    */
   async deleteToken(tokenId) {
-    const tokenIdNumeric = this.idToNumber(tokenId);
-
-    // Delete token link
-    const allLinks = await this.linkDB.readAllLinks();
-    const tokenLink = allLinks.find(link => link.source === tokenIdNumeric);
-
-    if (tokenLink) {
-      await this.linkDB.deleteLink(tokenLink.id);
-    }
+    // Delete token links
+    await this._deleteEntity(tokenId);
 
     // Delete token data file
-    try {
-      const filePath = path.join(TOKENS_DIR, `${tokenId}.json`);
-      await fs.unlink(filePath);
-      logger.info({ tokenId }, 'Token deleted');
-    } catch (error) {
-      logger.warn({ tokenId, error: error.message }, 'Failed to delete token data file');
-    }
+    await this._removeFile(this.tokensDir, tokenId, 'tokenId');
 
     return true;
   }
@@ -359,8 +370,6 @@ class AuthStorageService {
 
     // Create new password
     const passwordId = this.generateId(passwordData, 'pwd');
-    const passwordIdNumeric = this.idToNumber(passwordId);
-    const userIdNumeric = this.idToNumber(userId);
 
     // Save password data to file
     const passwordDataWithId = {
@@ -369,14 +378,15 @@ class AuthStorageService {
       userId,
       createdAt: new Date().toISOString()
     };
-    await this.saveData(PASSWORDS_DIR, passwordId, passwordDataWithId);
+    await this.saveData(this.passwordsDir, passwordId, passwordDataWithId);
 
-    // Create link: (passwordId, userId)
+    // Create links: (passwordId: password passwordId) and (passwordId userId)
     try {
-      await this.linkDB.createLink(passwordIdNumeric, userIdNumeric);
+      await this._storeEntity(PASSWORD_TYPE, passwordId, userId);
       logger.info({ passwordId, userId }, 'Password created in link database');
     } catch (error) {
       logger.error({ passwordId, userId, error: error.message }, 'Failed to create password link');
+      await this._removeFile(this.passwordsDir, passwordId, 'passwordId');
       throw error;
     }
 
@@ -400,25 +410,13 @@ class AuthStorageService {
    * @returns {Promise<Array<object>>} - Array of passwords
    */
   async getUserPasswords(userId) {
-    const userIdNumeric = this.idToNumber(userId);
-    const allLinks = await this.linkDB.readAllLinks();
-    const passwordLinks = allLinks.filter(link => link.target === userIdNumeric);
-
     const passwords = [];
-    try {
-      const files = await fs.readdir(PASSWORDS_DIR);
-      for (const file of files) {
-        if (file.endsWith('.json')) {
-          const passwordData = await this.loadData(PASSWORDS_DIR, file.replace('.json', ''));
-          if (passwordData && passwordData.userId === userId) {
-            passwords.push(passwordData);
-          }
-        }
+    for (const passwordId of await this._ownedBy(PASSWORD_TYPE, userId)) {
+      const passwordData = await this.loadData(this.passwordsDir, passwordId);
+      if (passwordData) {
+        passwords.push(passwordData);
       }
-    } catch (error) {
-      logger.warn({ error: error.message }, 'Error reading passwords directory');
     }
-
     return passwords;
   }
 
@@ -428,24 +426,11 @@ class AuthStorageService {
    * @returns {Promise<boolean>} - Success
    */
   async deletePassword(passwordId) {
-    const passwordIdNumeric = this.idToNumber(passwordId);
-
-    // Delete password link
-    const allLinks = await this.linkDB.readAllLinks();
-    const passwordLink = allLinks.find(link => link.source === passwordIdNumeric);
-
-    if (passwordLink) {
-      await this.linkDB.deleteLink(passwordLink.id);
-    }
+    // Delete password links
+    await this._deleteEntity(passwordId);
 
     // Delete password data file
-    try {
-      const filePath = path.join(PASSWORDS_DIR, `${passwordId}.json`);
-      await fs.unlink(filePath);
-      logger.info({ passwordId }, 'Password deleted');
-    } catch (error) {
-      logger.warn({ passwordId, error: error.message }, 'Failed to delete password data file');
-    }
+    await this._removeFile(this.passwordsDir, passwordId, 'passwordId');
 
     return true;
   }
@@ -458,25 +443,25 @@ class AuthStorageService {
    */
   async getStatistics() {
     const allLinks = await this.linkDB.readAllLinks();
+    const count = async type => (await this.linkDB.getInstances(type, allLinks)).length;
 
-    const userFiles = await fs.readdir(USERS_DIR).then(files => files.filter(f => f.endsWith('.json'))).catch(() => []);
-    const tokenFiles = await fs.readdir(TOKENS_DIR).then(files => files.filter(f => f.endsWith('.json'))).catch(() => []);
-    const passwordFiles = await fs.readdir(PASSWORDS_DIR).then(files => files.filter(f => f.endsWith('.json'))).catch(() => []);
+    const jsonFiles = dir => fs.readdir(dir).then(files => files.filter(f => f.endsWith('.json'))).catch(() => []);
+    const userFiles = await jsonFiles(this.usersDir);
+    const tokenFiles = await jsonFiles(this.tokensDir);
+    const passwordFiles = await jsonFiles(this.passwordsDir);
 
     return {
       totalLinks: allLinks.length,
       users: {
-        links: allLinks.filter(link => link.target === USER_TYPE_ID).length,
+        links: await count(USER_TYPE),
         files: userFiles.length
       },
       tokens: {
-        links: allLinks.filter(link => {
-          // Tokens are links where target is a userId (not a type constant)
-          return link.target !== USER_TYPE_ID && link.target < 1000000000;
-        }).length,
+        links: await count(TOKEN_TYPE),
         files: tokenFiles.length
       },
       passwords: {
+        links: await count(PASSWORD_TYPE),
         files: passwordFiles.length
       }
     };
@@ -493,7 +478,7 @@ class AuthStorageService {
     await this.linkDB.clearDatabase();
 
     // Clear all data files
-    const dirs = [USERS_DIR, TOKENS_DIR, PASSWORDS_DIR];
+    const dirs = [this.usersDir, this.tokensDir, this.passwordsDir];
 
     for (const dir of dirs) {
       try {
@@ -539,13 +524,10 @@ class AuthStorageService {
    */
   async findTokenByApiKey(apiKey) {
     try {
-      const files = await fs.readdir(TOKENS_DIR);
-      for (const file of files) {
-        if (file.endsWith('.json')) {
-          const tokenData = await this.loadData(TOKENS_DIR, file.replace('.json', ''));
-          if (tokenData && tokenData.apiKey === apiKey) {
-            return tokenData;
-          }
+      for (const link of await this.linkDB.getInstances(TOKEN_TYPE)) {
+        const tokenData = await this.loadData(this.tokensDir, link.id);
+        if (tokenData && tokenData.apiKey === apiKey) {
+          return tokenData;
         }
       }
     } catch (error) {
