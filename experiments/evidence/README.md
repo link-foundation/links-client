@@ -12,6 +12,7 @@ issue #28. Each file starts with the `clink --version` line it was produced with
 | `probe-pair-rename-560.txt` | `probe_clink_pair_rename.sh` | 5.6.0 |
 | `probe-points-560.txt` | `probe_clink_point_collisions.sh` | 5.6.0 |
 | `probe-star-560.txt` | `probe_clink_star.sh` | 5.6.0 |
+| `probe-delete-changes-560.txt` | `probe_clink_delete_changes.sh` | 5.6.0 |
 | `compare-fake-clink-560.txt` | `compare_fake_clink.mjs` (clink vs `js/tests/support/fake-clink.js`) | 5.6.0 |
 
 Findings the clients rely on:
@@ -60,5 +61,9 @@ Findings the clients rely on:
   exist and refer to links that do not exist yet by name.
   The JS unit tests run against an emulator of these rules, and
   `compare_fake_clink.mjs` checks the emulator against clink.
+- With `--changes`, an update prints the links it changed by name, but a delete
+  prints the links it removed by address, the links removed by the cascade included
+  (`probe-delete-changes-560.txt`). The clients check the type markers again after
+  an update that changed one, or after a delete that removed more than one link.
 - Names live next to the links file, in `<stem>.names.links`, with a `<db>.lock`
   file; removing a database means removing all three (`databaseFiles` in JS).
