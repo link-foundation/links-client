@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -54,6 +55,30 @@ class RustReleaseTests(unittest.TestCase):
                 self.assertLess(steps.index(publish), steps.index(release))
                 self.assertFalse(publish.get("continue-on-error", False))
                 self.assertEqual(publish.get("if"), release.get("if"))
+
+    def test_tests_and_examples_use_compatible_clink_and_require_it(self):
+        steps = self.jobs["test"]["steps"]
+        install = next(step for step in steps
+                       if "dotnet tool install" in step.get("run", ""))
+        self.assertIn("clink --version 5.6.0", install["run"])
+        dotnet = next(step for step in steps
+                      if step.get("uses", "").startswith("actions/setup-dotnet@"))
+        self.assertEqual(dotnet["with"]["dotnet-version"], "10.0.x")
+        self.assertLess(steps.index(install), steps.index(
+            next(step for step in steps if "cargo test" in step.get("run", ""))))
+        for command in ("cargo test", "cargo run --example"):
+            with self.subTest(command=command):
+                step = next(step for step in steps if command in step.get("run", ""))
+                self.assertFalse(step.get("continue-on-error", False))
+                # A missing clink must fail the job instead of skipping the tests
+                self.assertEqual(step["env"]["LINKS_CLIENT_REQUIRE_CLINK"], "1")
+        examples = sorted(path.stem for path in (ROOT / "rust/examples").glob("*.rs"))
+        run = next(step for step in steps
+                   if "cargo run --example" in step.get("run", ""))["run"]
+        for example in examples:
+            with self.subTest(example=example):
+                self.assertIn(example, re.findall(r"\w+", run))
+        self.assertIn("test", self.jobs["build"]["needs"])
 
     def test_pr_build_verifies_the_publishable_package_without_credentials(self):
         steps = self.jobs["build"]["steps"]
