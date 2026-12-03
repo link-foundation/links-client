@@ -49,7 +49,11 @@ Findings the clients rely on:
   and updating a link to `(m m)` with `m` missing merges it into the new point `m`
   (`probe-points-560.txt`). The clients refuse these. `(q: r s) (p: q q)` and
   two-cycles such as `(a: b x) (b: a x)` are stored as written, and deleting one
-  end removes the whole cycle. The JS unit tests run against an emulator of these rules, and
+  end removes the whole cycle. A missing *address* is auto-created too: `() ((5 6))`
+  creates the points `(5: 5 5)` and `(6: 6 6)`, and `() ((1 2))` with `2` missing stores
+  `(2: 1 2)`, a link that refers to itself. The clients refuse addresses that do not
+  exist and refer to links that do not exist yet by name.
+  The JS unit tests run against an emulator of these rules, and
   `compare_fake_clink.mjs` checks the emulator against clink.
 - Names live next to the links file, in `<stem>.names.links`, with a `<db>.lock`
   file; removing a database means removing all three (`databaseFiles` in JS).

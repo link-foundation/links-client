@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Probe: links of the form (n: r r) where r is not stored yet, and cycles that
-# clink can store.
+# Probe: links of the form (n: r r) where r is not stored yet, cycles that
+# clink can store, and addresses that do not exist.
 #
 # A missing reference is auto-created as the point (r: r r), and a name defined
 # later in the same batch starts as such a point, so the pair (r r) already
@@ -51,5 +51,10 @@ run "() ((a: x y) (b: x z))"
 run "(((a: \$s \$t)) ((a: b b)))"
 run "(((b: \$s \$t)) ((b: a a)))"
 run "(((b: \$s \$t)) ())"
+
+fresh "missing addresses are auto-created as points, or become the new link's address"
+run "() ((5 6))"
+run "() ((1 2))"
+run "() ((x: 1 9))"
 
 rm -rf "$ROOT"

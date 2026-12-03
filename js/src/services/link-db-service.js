@@ -233,7 +233,13 @@ class LinkDBService {
    * @returns {Promise<object>} - Created link
    */
   async createLink(source, target) {
-    const query = `() ((${checkReference(source, 'source')} ${checkReference(target, 'target')}))`;
+    checkReference(source, 'source');
+    checkReference(target, 'target');
+    // An address that belongs to a named link is printed as that name.
+    const aliases = await this._resolveAddresses([source, target]);
+    const from = aliases.get(source) ?? source;
+    const to = aliases.get(target) ?? target;
+    const query = `() ((${formatReference(from)} ${formatReference(to)}))`;
     const output = await this.executeQuery(query, {
       changes: true,
       autoCreateMissingReferences: this.autoCreateMissingReferences
@@ -241,18 +247,9 @@ class LinkDBService {
 
     // With auto-create clink also reports the point links it created for
     // missing references, and not necessarily in query order.
-    const changes = parseChanges(output);
-    const change = changes.find(item => samePair(item.after, source, target));
+    const change = parseChanges(output).find(item => samePair(item.after, from, to));
     if (change) {
       return change.after;
-    }
-    // An address that belongs to a named link is printed as that name.
-    const aliases = await this._resolveAddresses([source, target]);
-    const resolved = changes.find(item => samePair(
-      item.after, aliases.get(source) ?? source, aliases.get(target) ?? target
-    ));
-    if (resolved) {
-      return resolved.after;
     }
 
     throw new Error('Failed to parse created link');
@@ -261,7 +258,13 @@ class LinkDBService {
   /**
    * Map the numeric references that are addresses of named links to those
    * names, since clink prints such links by name. Addresses of anonymous
-   * links and missing addresses are left out.
+   * links are left out.
+   *
+   * An address that does not exist is an error: clink assigns addresses
+   * itself, and with auto-create it would make a missing address the point
+   * `(5: 5 5)`, or give the new link that address (`() ((1 2))` with 2
+   * missing stores `(2: 1 2)`). Links that do not exist yet are referred to by
+   * name.
    * @private
    * @param {Array<string|number>} references - References to resolve
    * @param {Array<object>|null} [existing] - Stored links, to skip known addresses
@@ -273,7 +276,10 @@ class LinkDBService {
     for (const reference of new Set(references)) {
       if (typeof reference !== 'number' || reference === NULL_ADDRESS || known.has(reference)) continue;
       const link = await this.readLink(reference);
-      if (link && link.id !== reference) {
+      if (!link) {
+        throw new Error(`Address ${reference} does not exist; clink assigns addresses itself and would turn it into the point (${reference}: ${reference} ${reference}) or into the address of the new link, so refer to links that do not exist yet by name`);
+      }
+      if (link.id !== reference) {
         aliases.set(reference, link.id);
       }
     }
@@ -422,17 +428,22 @@ class LinkDBService {
    */
   async updateLink(id, newSource, newTarget) {
     checkReference(id, 'id');
-    const substitution = `${checkReference(newSource, 'source')} ${checkReference(newTarget, 'target')}`;
+    checkReference(newSource, 'source');
+    checkReference(newTarget, 'target');
     const existing = await this.readLink(id);
     if (!existing) {
       return null;
     }
-    if (newSource === newTarget && typeof newSource === 'string' && newSource !== existing.id &&
-        !(await this.readLink(newSource))) {
+    const aliases = await this._resolveAddresses([newSource, newTarget]);
+    const source = aliases.get(newSource) ?? newSource;
+    const target = aliases.get(newTarget) ?? newTarget;
+    const substitution = `${formatReference(source)} ${formatReference(target)}`;
+    if (source === target && typeof source === 'string' && source !== existing.id &&
+        !(await this.readLink(source))) {
       // clink would create the point (r: r r), which owns the new pair, and
       // merge the updated link into it.
-      const point = formatLink({ id: newSource, source: newSource, target: newSource });
-      throw new Error(`Cannot update ${formatLink(existing)} to (${substitution}): ${formatReference(newSource)} does not exist, so clink would create the point ${point} and merge the link into it; create ${formatReference(newSource)} first`);
+      const point = formatLink({ id: source, source, target: source });
+      throw new Error(`Cannot update ${formatLink(existing)} to (${substitution}): ${formatReference(source)} does not exist, so clink would create the point ${point} and merge the link into it; create ${formatReference(source)} first`);
     }
     const ref = formatReference(existing.id);
     const query = `(((${ref}: $s $t)) ((${ref}: ${substitution})))`;
@@ -444,11 +455,7 @@ class LinkDBService {
     if (change && change.after) {
       return change.after;
     }
-    const aliases = await this._resolveAddresses([newSource, newTarget]);
-    const [merged] = await this.findLinks({
-      source: aliases.get(newSource) ?? newSource,
-      target: aliases.get(newTarget) ?? newTarget
-    });
+    const [merged] = await this.findLinks({ source, target });
     return merged || null;
   }
 

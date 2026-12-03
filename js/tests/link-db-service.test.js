@@ -74,6 +74,20 @@ for (const backend of backends) {
       assert.deepEqual(await db.readLink(link.id), link);
     });
 
+    test('refuses addresses that do not exist, since clink would make them points or new addresses', async db => {
+      const link = await db.createLink('a', 'b');
+      const missing = typeof link.id === 'number' ? link.id + 10 : 50;
+      const before = sorted(await db.readAllLinks());
+      await assert.rejects(db.createLink(missing, 'a'), new RegExp(`Address ${missing} does not exist`));
+      await assert.rejects(db.createNamedLink('x', 'a', missing), /does not exist/);
+      await assert.rejects(db.createLinks([{ source: link.id, target: missing }]), /does not exist/);
+      await assert.rejects(db.updateLink(link.id, missing, 'b'), /does not exist/);
+      assert.deepEqual(sorted(await db.readAllLinks()), before);
+      // Existing addresses are fine
+      const nested = await db.createLink(link.id, 'a');
+      assert.deepEqual({ source: nested.source, target: nested.target }, { source: link.id, target: 'a' });
+    });
+
     test('refuses missing references when auto-creation is off', async db => {
       await assert.rejects(db.createLink('home', 'settings'));
       assert.deepEqual(await db.readAllLinks(), []);
