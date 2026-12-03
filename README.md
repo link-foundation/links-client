@@ -80,6 +80,44 @@ children = db.find_links(target='home')
 db.delete_link('home')
 ```
 
+### Rust
+
+```toml
+[dependencies]
+links-client = "2.0.0"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+```
+
+```rust
+use links_client::{LinkDBService, LinkFilter};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let db = LinkDBService::new(Some("/path/to/database.links".into()));
+
+    // Load the type markers (type, menu-item, user, ...) once per database
+    db.ensure_types(false).await?;
+
+    // Named instances: (home: menu-item home), (about: menu-item about)
+    db.create_instance("menu-item", "home").await?;
+    db.create_instance("menu-item", "about").await?;
+
+    // An anonymous link between two names; clink assigns the address
+    let link = db.create_link("about", "home").await?;
+    println!("{link}"); // (9: about home)
+
+    // Find links by source and/or target
+    let filter = LinkFilter { target: Some("home".into()), ..LinkFilter::default() };
+    for found in db.find_links(&filter).await? {
+        println!("{found}");
+    }
+
+    // Delete by name or address; links that refer to `home` are deleted too
+    db.delete_link("home").await?;
+    Ok(())
+}
+```
+
 ## Features
 
 Each implementation provides:
@@ -134,14 +172,15 @@ links-client/
 
 ## Tests
 
-In JavaScript and Python, the tests that talk to clink run only when clink 5.x
-is installed; otherwise they are skipped with a warning. Set
-`LINKS_CLIENT_REQUIRE_CLINK=1` (as CI does) to make a missing or older clink
-fail the run.
+Each client runs its tests on an in-memory emulator of clink 5.x. The tests
+that talk to clink run only when clink 5.x is installed; otherwise they are
+skipped with a warning. Set `LINKS_CLIENT_REQUIRE_CLINK=1` (as CI does) to make
+a missing or older clink fail the run.
 
 ```bash
 cd js && npm test
 cd python && pytest && pytest -m integration
+cd rust && cargo test
 ```
 
 ## License
