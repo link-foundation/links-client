@@ -224,7 +224,14 @@ router.delete('/users/:userId', async (req, res) => {
   try {
     const { userId } = req.params;
 
-    await authStorage.deleteUser(userId);
+    // Only users: a type marker such as `user` would cascade to every user
+    if (!(await authStorage.deleteUser(userId))) {
+      return res.status(404).json({
+        success: false,
+        error: 'User not found',
+        details: `${userId} is not a user`
+      });
+    }
 
     logger.info({ userId }, 'User deleted via API');
 
@@ -337,7 +344,13 @@ router.delete('/tokens/:tokenId', async (req, res) => {
   try {
     const { tokenId } = req.params;
 
-    await authStorage.deleteToken(tokenId);
+    if (!(await authStorage.deleteToken(tokenId))) {
+      return res.status(404).json({
+        success: false,
+        error: 'Token not found',
+        details: `${tokenId} is not a token`
+      });
+    }
 
     logger.info({ tokenId }, 'Token deleted via API');
 

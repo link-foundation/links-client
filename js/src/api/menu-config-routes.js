@@ -219,7 +219,14 @@ export function createMenuConfigLinkDBRoutes() {
         });
       }
 
-      await menuStorage.deleteMenuItem(itemId);
+      const deleted = await menuStorage.deleteMenuItem(itemId);
+
+      if (!deleted) {
+        return res.status(404).json({
+          error: 'Menu item not found',
+          message: `${itemId} is not a menu item`
+        });
+      }
 
       logger.info({ itemId }, 'Menu item deleted successfully');
 

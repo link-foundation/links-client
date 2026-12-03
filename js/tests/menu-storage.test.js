@@ -167,6 +167,21 @@ for (const backend of backends) {
       assert.deepEqual(readMenuGraph(await db.readAllLinks()).items, []);
       for (const name of [a, b, c]) assert.equal(await menu.loadItemData(name), null);
     });
+
+    test('deletes only menu items, never type markers', async (menu, { db }) => {
+      const [root] = await menu.storeMenuStructure([sampleMenu[0]]);
+      const before = await db.readAllLinks();
+
+      // Deleting a marker would cascade to every instance (and `type` to every marker)
+      for (const name of [MENU_ITEM_TYPE, 'type', 'user', 'missing']) {
+        assert.equal(await menu.deleteMenuItem(name), false, name);
+        assert.equal(await db.deleteMenuItem(name), false, name);
+      }
+      assert.deepEqual(await db.readAllLinks(), before);
+
+      assert.equal(await db.deleteMenuItem(root), true);
+      assert.equal(await db.readLink(root), null);
+    });
   });
 }
 

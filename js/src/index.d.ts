@@ -217,14 +217,17 @@ export class AuthStorageService {
   getUser(userId: string): Promise<StoredUser | null>;
   getAllUsers(): Promise<StoredUser[]>;
   updateUser(userId: string, updates: Partial<UserData>): Promise<StoredUser>;
+  /** Resolves to false and deletes nothing when the name is not a user. */
   deleteUser(userId: string): Promise<boolean>;
   createToken(userId: string, tokenData: TokenData): Promise<StoredToken>;
   getToken(tokenId: string): Promise<StoredToken | null>;
   getUserTokens(userId: string): Promise<StoredToken[]>;
+  /** Resolves to false and deletes nothing when the name is not a token. */
   deleteToken(tokenId: string): Promise<boolean>;
   setPassword(userId: string, passwordData: PasswordData): Promise<StoredPassword>;
   getUserPassword(userId: string): Promise<StoredPassword | null>;
   getUserPasswords(userId: string): Promise<StoredPassword[]>;
+  /** Resolves to false and deletes nothing when the name is not a password. */
   deletePassword(passwordId: string): Promise<boolean>;
   getStatistics(): Promise<StorageStatistics>;
   clearAllAuthData(): Promise<boolean>;

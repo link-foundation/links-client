@@ -87,12 +87,12 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Install clink
-        # Newer clink releases enable strict missing-reference validation by default,
-        # which is incompatible with the client's current link creation API.
-        run: dotnet tool install --global clink --version 2.2.2
+        # clink 5.x keeps names with digits intact (2.x rewrote them) and
+        # targets .NET 10. Keep in sync with the Python and Rust jobs.
+        run: dotnet tool install --global clink --version 5.6.0
 
       - name: Verify clink installation
         run: clink --version
@@ -111,6 +111,9 @@ jobs:
 
       - name: Run tests
         working-directory: ./js
+        env:
+          # Fail instead of skipping when clink is missing or too old
+          LINKS_CLIENT_REQUIRE_CLINK: '1'
         run: npm test
 
   # Release JavaScript - only runs on main after tests pass

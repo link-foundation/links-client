@@ -106,12 +106,12 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Install clink
-        # Later releases reject the implicit references used by this client.
-        # Keep in sync with the JavaScript integration job.
-        run: dotnet tool install --global clink --version 2.2.2
+        # clink 5.x keeps names with digits intact (2.x rewrote them) and
+        # targets .NET 10. Keep in sync with the JavaScript and Rust jobs.
+        run: dotnet tool install --global clink --version 5.6.0
 
       - name: Verify clink installation
         run: clink --version
@@ -124,6 +124,9 @@ jobs:
 
       - name: Run clink integration tests
         working-directory: ./python
+        env:
+          # Fail instead of skipping when clink is missing or too old
+          LINKS_CLIENT_REQUIRE_CLINK: '1'
         run: pytest -m integration
 
   # Build package - only runs if tests pass

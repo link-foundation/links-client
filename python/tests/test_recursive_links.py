@@ -1,202 +1,253 @@
-"""Test file for RecursiveLinks API"""
+"""RecursiveLinks tests (issue #28; mirrors js/tests/recursive-links.test.js).
 
-import tempfile
+Nested lists and dicts are stored as name-first links. Two-element lists are
+doublets, longer lists are explicit sequences
+``(S: sequence S) (S.1: S e1) (S.2: S.1 e2) ...``, and reads terminate on
+self-referential and cyclic links.
+"""
+
 import pytest
-import unittest
-from pathlib import Path
-from links_client.api.recursive_links import RecursiveLinks
+
+from fake_clink import MemoryLinkDB
+from links_client.api.ilinks import LinkConstants
+from links_client.api.recursive_links import SEQUENCE_TYPE, RecursiveLinks, sequence_element_name
+from links_client.services.link_db_service import content_name
+
+ANY = LinkConstants.ANY
 
 
-class TestRecursiveLinksAPI(unittest.TestCase):
-    """Test cases for RecursiveLinks API"""
+def memory_links():
+    return RecursiveLinks(link_db=MemoryLinkDB())
 
-    def setUp(self):
-        """Use an independent database for every test."""
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.test_db_path = Path(directory.name) / "test.links"
-        self.recursive_links = RecursiveLinks(str(self.test_db_path))
 
-    @pytest.mark.integration
-    def test_create_from_simple_nested_list(self):
-        """Test creating links from simple nested list [[1, 2], [3, 4]]"""
-        link_ids = self.recursive_links.create_from_nested_list([[1, 2], [3, 4]])
+@pytest.fixture
+def recursive():
+    return memory_links()
 
-        self.assertEqual(len(link_ids), 2)
-        self.assertGreater(link_ids[0], 0)
-        self.assertGreater(link_ids[1], 0)
 
-    @pytest.mark.integration
-    def test_create_from_nested_list_multiple_elements(self):
-        """Test creating links from nested list with multiple elements"""
-        link_ids = self.recursive_links.create_from_nested_list([
-            [5, 6],
-            [7, 8],
-            [9, 10]
+class TestNotation:
+    def test_writes_nested_lists_with_ints_as_addresses_and_strings_as_names(self, recursive):
+        assert recursive.to_links_notation([[1, 2], [3, 4]]) == "((1 2) (3 4))"
+        assert recursive.to_links_notation([["home", "settings"]]) == "((home settings))"
+        assert recursive.to_links_notation([[["a", "b"], "c"]]) == "(((a b) c))"
+        # Names made of digits are quoted so they are not read back as addresses
+        assert recursive.to_links_notation([["42", 42]]) == "(('42' 42))"
+        assert recursive.to_links_notation([["a b", "it's"]]) == "((\'a b\' \"it\'s\"))"
+
+    def test_writes_nested_dicts_as_named_links(self, recursive):
+        assert recursive.to_links_notation({"1": [1, {"2": [5, 6]}, 3, 4]}) == "(('1': 1 ('2': 5 6) 3 4))"
+        assert recursive.to_links_notation({"colors": ["red", "green"]}) == "((colors: red green))"
+
+    def test_refuses_structures_that_contain_themselves(self, recursive, deadline):
+        items = ["a"]
+        items.append(items)
+        with pytest.raises(TypeError, match="contains itself"):
+            recursive.to_links_notation([items])
+        mapping = {"a": ["x"]}
+        mapping["a"].append(mapping)
+        with pytest.raises(TypeError, match="contains itself"):
+            recursive.to_links_notation(mapping)
+        # Two lists that contain each other
+        first, second = ["x"], ["y"]
+        first.append(second)
+        second.append(first)
+        with pytest.raises(TypeError, match="contains itself"):
+            recursive.to_links_notation([first])
+
+    def test_a_list_used_twice_is_not_a_cycle(self, recursive):
+        shared = ["p", "q"]
+        assert recursive.to_links_notation([[shared, shared]]) == "(((p q) (p q)))"
+
+    def test_parses_links_notation_with_the_links_notation_parser(self, recursive):
+        assert recursive.parse_links_notation("((1 2) (3 4))") == [[1, 2], [3, 4]]
+        assert recursive.parse_links_notation("(5 6)") == [5, 6]
+        assert recursive.parse_links_notation("(1 2 3)") == [1, 2, 3]
+        assert recursive.parse_links_notation("(home settings)") == ["home", "settings"]
+        assert recursive.parse_links_notation("('42' 42)") == ["42", 42]
+        assert recursive.parse_links_notation("(a: b c)") == [{"a": ["b", "c"]}]
+        assert recursive.parse_links_notation("(x (a: b c) y)") == ["x", {"a": ["b", "c"]}, "y"]
+
+    def test_round_trips_nested_lists_and_dicts(self, recursive):
+        for original in [
+            [[1, 2], [3, 4]],
+            [["home", ["a", "b"]], ["42", 7]],
+            [["red", "green", "blue"]],
+        ]:
+            assert recursive.parse_links_notation(recursive.to_links_notation(original)) == original
+        notation = recursive.to_links_notation({"outer": ["x", {"inner": ["y", "z"]}, "w"]})
+        assert notation == "((outer: x (inner: y z) w))"
+        assert recursive.parse_links_notation(notation) == [{"outer": ["x", {"inner": ["y", "z"]}, "w"]}]
+
+
+class TestEmulated:
+    def test_shares_the_database_with_its_ilinks_instance(self, recursive):
+        links = recursive.get_links()
+        assert links.db is recursive.db
+        before = links.count()
+        recursive.create_from_nested_list([["a", "b"]])
+        assert links.count() > before
+
+    def test_stores_two_element_lists_as_doublets_and_returns_their_addresses(self, recursive):
+        pair, nested = recursive.create_from_nested_list([["home", "settings"], [["a", "b"], "c"]])
+        assert type(pair) is int
+        assert type(nested) is int
+        assert recursive.read_as_nested(pair) == ["home", "settings"]
+        assert recursive.read_as_nested(nested) == [["a", "b"], "c"]
+        # Addresses of stored links can be used as references
+        [again] = recursive.create_from_nested_list([[pair, "c"]])
+        assert recursive.read_as_nested(again) == [["home", "settings"], "c"]
+
+    def test_refuses_addresses_that_do_not_exist_instead_of_creating_them(self, recursive):
+        with pytest.raises(ValueError, match="Address 1 does not exist"):
+            recursive.create_from_nested_list([[1, 2]])
+        assert recursive.db.read_all_links() == []
+
+    def test_stores_longer_lists_as_explicit_sequences(self, recursive):
+        [colors] = recursive.create_from_nested_list([["red", "green", "blue"]])
+        assert colors == content_name("seq", ["red", "green", "blue"])
+        assert recursive.db.read_link(colors) == {"id": colors, "source": SEQUENCE_TYPE, "target": colors}
+        assert recursive.db.read_link(sequence_element_name(colors, 1)) == {
+            "id": f"{colors}.1", "source": colors, "target": "red"}
+        assert recursive.db.read_link(sequence_element_name(colors, 2)) == {
+            "id": f"{colors}.2", "source": f"{colors}.1", "target": "green"}
+        assert recursive.db.read_link(sequence_element_name(colors, 3)) == {
+            "id": f"{colors}.3", "source": f"{colors}.2", "target": "blue"}
+        assert recursive.read_sequence(colors) == ["red", "green", "blue"]
+        assert recursive.read_as_nested(colors) == ["red", "green", "blue"]
+        # The same content gives the same sequence
+        assert recursive.create_from_nested_list([["red", "green", "blue"]]) == [colors]
+        # A one-element list is a sequence too when it is nested
+        [single] = recursive.create_from_nested_list([[["only"], "x"]])
+        assert recursive.read_as_nested(single) == [["only"], "x"]
+
+    def test_writes_a_named_sequence_in_one_query(self, recursive):
+        recursive.db.ensure_types()
+        sent = len(recursive.db.clink.queries)
+        assert recursive.create_sequence(["e1", "e2", "e3"], "S") == "S"
+        writes = [entry["query"] for entry in recursive.db.clink.queries[sent:] if entry["query"].startswith("() ")]
+        assert writes == ["() ((S: sequence S) (S.1: S e1) (S.2: S.1 e2) (S.3: S.2 e3))"]
+        assert sequence_element_name("S", 2) == "S.2"
+
+    def test_stores_named_doublets_and_sequences_from_nested_dicts(self, recursive):
+        names = recursive.create_from_nested_dict({
+            "pair": ["a", "b"],
+            "outer": ["x", {"inner": ["y", "z"]}, "w", "v"],
+        })
+        assert names == {"pair": "pair", "inner": "inner", "outer": "outer"}
+        assert recursive.db.read_link("pair") == {"id": "pair", "source": "a", "target": "b"}
+        assert recursive.read_sequence("outer") == ["x", "inner", "w", "v"]
+        assert recursive.read_as_nested("outer") == ["x", ["y", "z"], "w", "v"]
+        # Names are not renamed or redefined
+        with pytest.raises(ValueError, match=r"Link name pair is already used by \(pair: a b\)"):
+            recursive.create_from_nested_dict({"pair": ["a", "c"]})
+        with pytest.raises(ValueError, match=r"Sequence outer already holds \(x inner w v\)"):
+            recursive.create_sequence(["p", "q", "r"], "outer")
+        with pytest.raises(ValueError, match="Sequence outer already holds"):
+            recursive.create_sequence(["x", "inner"], "outer")
+        assert recursive.create_sequence(["x", "inner", "w", "v"], "outer") == "outer"
+        with pytest.raises(ValueError, match=r"Link name pair is already used by \(pair: a b\)"):
+            recursive.create_sequence(["p", "q", "r"], "pair")
+
+    def test_refuses_empty_and_one_element_input(self, recursive):
+        with pytest.raises(ValueError, match="at least 2 elements"):
+            recursive.create_from_nested_list([["x"]])
+        with pytest.raises(ValueError, match="Cannot create sequence from empty list"):
+            recursive.create_from_nested_list([[[], "x"]])
+        with pytest.raises(ValueError, match="Cannot create sequence from empty list"):
+            recursive.create_sequence([])
+        with pytest.raises(TypeError, match="Elements must be names, addresses, lists or dicts"):
+            recursive.create_from_nested_list([["x", None]])
+        with pytest.raises(TypeError, match="NULL"):
+            recursive.create_from_nested_list([["x", 0]])
+        assert recursive.db.read_all_links() == []
+
+    def test_refuses_python_input_that_contains_itself(self, recursive, deadline):
+        items = ["x", "y"]
+        items.append(items)
+        with pytest.raises(TypeError, match="contains itself; name the link and refer to the name instead"):
+            recursive.create_from_nested_list([items])
+        first, second = ["x"], ["y"]
+        first.append(second)
+        second.append(first)
+        with pytest.raises(TypeError, match="contains itself"):
+            recursive.create_from_nested_list([first])
+        mapping = {"a": ["x"]}
+        mapping["a"].append(mapping)
+        with pytest.raises(TypeError, match="contains itself"):
+            recursive.create_from_nested_dict(mapping)
+        assert recursive.db.read_all_links() == []
+
+    def test_stores_a_list_used_twice(self, recursive):
+        shared = ["p", "q"]
+        [link] = recursive.create_from_nested_list([[shared, shared]])
+        assert recursive.read_as_nested(link) == [["p", "q"], ["p", "q"]]
+
+    def test_stores_self_referential_sequences_by_name(self, recursive, deadline):
+        # A cycle is stored by naming the link and referring to the name
+        assert recursive.create_from_nested_dict({"loop": ["loop", "a", "b"]}) == {"loop": "loop"}
+        assert recursive.read_sequence("loop") == ["loop", "a", "b"]
+        assert recursive.read_as_nested("loop") == ["loop", "a", "b"]
+
+    def test_expands_self_loops_two_cycles_and_points_without_looping(self, recursive, deadline):
+        recursive.db.create_links([
+            {"id": "a", "source": "b", "target": "x"},
+            {"id": "b", "source": "a", "target": "x"},
+            {"id": "loop", "source": "loop", "target": "x"},
+            {"id": "self", "source": "self", "target": "self"},
         ])
+        assert recursive.read_as_nested("loop") == ["loop", "x"]
+        assert recursive.read_as_nested("a") == [["a", "x"], "x"]
+        assert recursive.read_as_nested("b") == [["b", "x"], "x"]
+        # Points and unknown references stay references
+        assert recursive.read_as_nested("self") == "self"
+        assert recursive.read_as_nested("x") == "x"
+        assert recursive.read_as_nested("unknown") == "unknown"
+        assert recursive.read_sequence("a") is None
 
-        self.assertEqual(len(link_ids), 3)
-
-    @pytest.mark.integration
-    def test_create_from_deeply_nested_list(self):
-        """Test handling deeply nested lists"""
-        link_ids = self.recursive_links.create_from_nested_list([
-            [[11, 12], 13]
+    def test_expands_a_sequence_whose_element_refers_back_to_it(self, recursive, deadline):
+        recursive.db.create_links([
+            {"id": "S", "source": SEQUENCE_TYPE, "target": "S"},
+            {"id": "S.1", "source": "S", "target": "a"},
+            {"id": "d", "source": "S", "target": "x"},
+            {"id": "S.2", "source": "S.1", "target": "d"},
         ])
+        assert recursive.read_sequence("S") == ["a", "d"]
+        assert recursive.read_as_nested("S") == ["a", ["S", "x"]]
+        assert recursive.read_as_nested("d") == [["a", "d"], "x"]
 
-        self.assertGreater(len(link_ids), 0)
+    def test_stops_reading_a_sequence_whose_elements_do_not_follow_each_other(self, recursive):
+        recursive.db.create_links([
+            {"id": "S", "source": SEQUENCE_TYPE, "target": "S"},
+            {"id": "S.1", "source": "S", "target": "a"},
+            {"id": "S.2", "source": "S", "target": "b"},
+        ])
+        assert recursive.read_sequence("S") == ["a"]
 
-    def test_create_from_invalid_list_item(self):
-        """Test error for list items with less than 2 elements"""
-        with self.assertRaises(ValueError):
-            self.recursive_links.create_from_nested_list([[1]])
-
-    @pytest.mark.integration
-    def test_create_from_nested_dict_simple(self):
-        """Test creating links from nested dict with references"""
-        ref_map = self.recursive_links.create_from_nested_dict({
-            "1": [1, 2]
-        })
-
-        self.assertGreater(ref_map["1"], 0)
-
-    @pytest.mark.integration
-    def test_create_from_nested_dict_multiple_refs(self):
-        """Test creating links from dict with multiple references"""
-        ref_map = self.recursive_links.create_from_nested_dict({
-            "ref1": [5, 6],
-            "ref2": [7, 8]
-        })
-
-        self.assertGreater(ref_map["ref1"], 0)
-        self.assertGreater(ref_map["ref2"], 0)
-
-    @pytest.mark.integration
-    def test_create_from_nested_dict_with_nested_objects(self):
-        """Test handling nested dicts within dicts"""
-        ref_map = self.recursive_links.create_from_nested_dict({
-            "1": [1, {"2": [5, 6]}, 3, 4]
-        })
-
-        self.assertGreater(ref_map["1"], 0)
-        self.assertGreater(ref_map["2"], 0)
-
-    @pytest.mark.integration
-    def test_read_as_nested_list(self):
-        """Test reading links as nested list"""
-        # Create some links first
-        self.recursive_links.create_from_nested_list([[20, 21], [22, 23]])
-
-        # Read them back
-        nested_list = self.recursive_links.read_as_nested_list()
-
-        self.assertIsInstance(nested_list, list)
-        self.assertGreater(len(nested_list), 0)
-        self.assertTrue(
-            any(isinstance(item, list) and len(item) == 2 for item in nested_list)
-        )
-
-    @pytest.mark.integration
-    def test_read_as_nested_list_with_restriction(self):
-        """Test filtering links when restriction is provided"""
-        link_ids = self.recursive_links.create_from_nested_list([[30, 31]])
-        first_link_id = link_ids[0]
-
-        # Read with restriction
-        nested_list = self.recursive_links.read_as_nested_list([first_link_id, 0, 0])
-
-        self.assertGreater(len(nested_list), 0)
-
-    def test_to_links_notation_simple(self):
-        """Test converting nested list to Links notation"""
-        notation = self.recursive_links.to_links_notation([[1, 2], [3, 4]])
-        self.assertEqual(notation, "((1 2) (3 4))")
-
-    def test_to_links_notation_single_element(self):
-        """Test converting simple list to Links notation"""
-        notation = self.recursive_links.to_links_notation([[5, 6]])
-        self.assertEqual(notation, "((5 6))")
-
-    def test_to_links_notation_deeply_nested(self):
-        """Test converting deeply nested list to Links notation"""
-        notation = self.recursive_links.to_links_notation([[[1, 2], 3]])
-        self.assertIn("(", notation)
-
-    def test_to_links_notation_with_dict_simple(self):
-        """Test converting nested dict with refs to Links notation using to_links_notation"""
-        notation = self.recursive_links.to_links_notation({
-            "1": [1, 2]
-        })
-        self.assertIn("1:", notation)
-        self.assertIn("(", notation)
-
-    def test_to_links_notation_with_dict_complex(self):
-        """Test converting complex nested dict to Links notation using to_links_notation"""
-        notation = self.recursive_links.to_links_notation({
-            "1": [1, {"2": [5, 6]}, 3, 4]
-        })
-        self.assertIn("1:", notation)
-        self.assertIn("2:", notation)
+    def test_reads_stored_links_as_source_target_pairs(self, recursive):
+        recursive.create_from_nested_dict({"pair": ["a", "b"], "other": ["a", "c"]})
+        assert recursive.read_as_nested_list(["pair"]) == [["a", "b"]]
+        # pair, other and the point (a: a a)
+        assert recursive.read_as_nested_list([ANY, "a", ANY]) == [["a", "b"], ["a", "a"], ["a", "c"]]
+        # pair, other and the points a, b and c
+        assert len(recursive.read_as_nested_list()) == 5
 
 
-    def test_parse_links_notation_simple(self):
-        """Test parsing simple Links notation to nested list"""
-        result = self.recursive_links.parse_links_notation("((1 2) (3 4))")
-        self.assertIsInstance(result, list)
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0], [1, 2])
-        self.assertEqual(result[1], [3, 4])
+@pytest.mark.integration
+def test_stores_doublets_sequences_and_cycles_on_clink(temp_dir, deadline):
+    recursive = RecursiveLinks(str(temp_dir / "recursive.links"))
+    pair, colors = recursive.create_from_nested_list([[["a", "b"], "c"], ["red", "green", "blue"]])
+    assert type(pair) is int
+    assert recursive.read_as_nested(pair) == [["a", "b"], "c"]
+    assert recursive.read_as_nested(colors) == ["red", "green", "blue"]
 
-    def test_parse_links_notation_single_link(self):
-        """Test parsing single link notation"""
-        result = self.recursive_links.parse_links_notation("((5 6))")
-        self.assertIsInstance(result, list)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0], [5, 6])
+    assert recursive.create_from_nested_dict({"loop": ["loop", {"inner": ["y", "z"]}, "w"]}) == {
+        "inner": "inner", "loop": "loop"}
+    assert recursive.read_as_nested("loop") == ["loop", ["y", "z"], "w"]
 
-    def test_parse_links_notation_numbers_only(self):
-        """Test parsing notation with numbers only"""
-        result = self.recursive_links.parse_links_notation("(1 2 3)")
-        self.assertEqual(result, [1, 2, 3])
-
-    def test_parse_links_notation_no_outer_parens(self):
-        """Test handling notation without outer parentheses"""
-        result = self.recursive_links.parse_links_notation("(1 2)")
-        self.assertIsInstance(result, list)
-
-    def test_round_trip_conversion_simple(self):
-        """Test converting nested list to notation and back"""
-        original = [[1, 2], [3, 4]]
-        notation = self.recursive_links.to_links_notation(original)
-        parsed = self.recursive_links.parse_links_notation(notation)
-
-        self.assertEqual(parsed, original)
-
-    def test_round_trip_conversion_single_element(self):
-        """Test single element round-trip"""
-        original = [[5, 6]]
-        notation = self.recursive_links.to_links_notation(original)
-        parsed = self.recursive_links.parse_links_notation(notation)
-
-        self.assertEqual(parsed, original)
-
-    def test_get_underlying_ilinks(self):
-        """Test accessing underlying ILinks instance"""
-        links = self.recursive_links.get_links()
-        self.assertIsNotNone(links)
-        self.assertTrue(hasattr(links, "get_constants"))
-
-    @pytest.mark.integration
-    def test_integration_with_ilinks(self):
-        """Test that RecursiveLinks uses same database as underlying ILinks"""
-        links = self.recursive_links.get_links()
-        count_before = links.count()
-
-        self.recursive_links.create_from_nested_list([[40, 41]])
-
-        count_after = links.count()
-        self.assertGreater(count_after, count_before)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    recursive.db.create_links([
+        {"id": "p", "source": "q", "target": "x"},
+        {"id": "q", "source": "p", "target": "x"},
+    ])
+    assert recursive.read_as_nested("p") == [["p", "x"], "x"]
+    with pytest.raises(ValueError, match="does not exist"):
+        recursive.create_from_nested_list([[pair + 1000, "c"]])

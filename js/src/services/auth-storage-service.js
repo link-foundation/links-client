@@ -151,16 +151,36 @@ class AuthStorageService {
   }
 
   /**
-   * Delete an entity link and the relations that refer to it.
+   * Whether `id` is an instance `(id: type id)` of `type`.
+   * @param {string} type - Type marker
    * @param {string} id - Entity name
+   * @returns {Promise<boolean>}
    */
-  async _deleteEntity(id) {
+  async _isInstance(type, id) {
+    const link = await this.linkDB.readLink(id);
+    return Boolean(link && link.source === type && link.target === id);
+  }
+
+  /**
+   * Delete an instance of `type` and the relations that refer to it.
+   * Deletes nothing when `id` is not an instance of `type`: clink deletes
+   * cascade, so deleting a type marker such as `user` would delete every
+   * user, and `type` every marker.
+   * @param {string} type - Type marker
+   * @param {string} id - Entity name
+   * @returns {Promise<boolean>} - false when `id` is not an instance of `type`
+   */
+  async _deleteEntity(type, id) {
+    if (!(await this._isInstance(type, id))) {
+      return false;
+    }
     // clink deletes the links that refer to a deleted link; sweep any left over
     await this.linkDB.deleteLink(id);
     const leftovers = (await this.linkDB.readAllLinks()).filter(link => link.source === id || link.target === id);
     for (const link of leftovers) {
       await this.linkDB.deleteLink(link.id);
     }
+    return true;
   }
 
   /**
@@ -259,9 +279,13 @@ class AuthStorageService {
   /**
    * Delete user and all associated data (tokens, passwords)
    * @param {string} userId - User ID
-   * @returns {Promise<boolean>} - Success
+   * @returns {Promise<boolean>} - false (nothing deleted) when `userId` is not a user
    */
   async deleteUser(userId) {
+    if (!(await this._isInstance(USER_TYPE, userId))) {
+      return false;
+    }
+
     // Delete user's tokens
     const userTokens = await this.getUserTokens(userId);
     for (const token of userTokens) {
@@ -275,7 +299,7 @@ class AuthStorageService {
     }
 
     // Delete user link
-    await this._deleteEntity(userId);
+    await this._deleteEntity(USER_TYPE, userId);
 
     // Delete user data file
     await this._removeFile(this.usersDir, userId, 'userId');
@@ -344,11 +368,13 @@ class AuthStorageService {
   /**
    * Delete a token
    * @param {string} tokenId - Token ID
-   * @returns {Promise<boolean>} - Success
+   * @returns {Promise<boolean>} - false (nothing deleted) when `tokenId` is not a token
    */
   async deleteToken(tokenId) {
     // Delete token links
-    await this._deleteEntity(tokenId);
+    if (!(await this._deleteEntity(TOKEN_TYPE, tokenId))) {
+      return false;
+    }
 
     // Delete token data file
     await this._removeFile(this.tokensDir, tokenId, 'tokenId');
@@ -426,11 +452,13 @@ class AuthStorageService {
   /**
    * Delete a password
    * @param {string} passwordId - Password ID
-   * @returns {Promise<boolean>} - Success
+   * @returns {Promise<boolean>} - false (nothing deleted) when `passwordId` is not a password
    */
   async deletePassword(passwordId) {
     // Delete password links
-    await this._deleteEntity(passwordId);
+    if (!(await this._deleteEntity(PASSWORD_TYPE, passwordId))) {
+      return false;
+    }
 
     // Delete password data file
     await this._removeFile(this.passwordsDir, passwordId, 'passwordId');
