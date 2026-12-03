@@ -80,7 +80,10 @@ async fn json_files(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
         let path = entry.path();
-        if path.extension().is_some_and(|extension| extension == "json") {
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             files.push(path);
         }
     }
@@ -172,10 +175,7 @@ mod tests {
 
     #[test]
     fn formats_timestamps_like_to_iso_string() {
-        assert_eq!(
-            format_timestamp(Duration::ZERO),
-            "1970-01-01T00:00:00.000Z"
-        );
+        assert_eq!(format_timestamp(Duration::ZERO), "1970-01-01T00:00:00.000Z");
         // 2000-02-29 (a leap day) and 2024-01-01
         assert_eq!(
             format_timestamp(Duration::from_millis(11_016 * 86_400_000 + 3_723_004)),

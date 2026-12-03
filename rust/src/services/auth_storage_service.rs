@@ -197,7 +197,8 @@ impl AuthStorageService {
     /// exists is a no-op, so they would share one entity otherwise.
     pub fn generate_id(content: &Value, prefix: &str) -> Result<String, AuthStorageError> {
         let mut random = [0_u8; 8];
-        getrandom::fill(&mut random).map_err(|error| AuthStorageError::Random(error.to_string()))?;
+        getrandom::fill(&mut random)
+            .map_err(|error| AuthStorageError::Random(error.to_string()))?;
         let millis = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -307,7 +308,12 @@ impl AuthStorageService {
             self.delete_entity(&reference).await?;
             return Err(error.into());
         }
-        info!(id, ?owner, kind = kind.type_name(), "Entity created in link database");
+        info!(
+            id,
+            ?owner,
+            kind = kind.type_name(),
+            "Entity created in link database"
+        );
         Ok(stored)
     }
 
@@ -608,10 +614,7 @@ impl AuthStorageService {
     }
 
     /// Find a user by email (scans all users).
-    pub async fn find_user_by_email(
-        &self,
-        email: &str,
-    ) -> Result<Option<Value>, AuthStorageError> {
+    pub async fn find_user_by_email(&self, email: &str) -> Result<Option<Value>, AuthStorageError> {
         self.find_user_by("email", email).await
     }
 
@@ -689,7 +692,11 @@ mod tests {
     fn refuses_a_types_file_without_the_password_marker() {
         let dir = tempfile::tempdir().unwrap();
         let types = dir.path().join("types.lino");
-        std::fs::write(&types, "type: type type\nuser: type user\ntoken: type token\n").unwrap();
+        std::fs::write(
+            &types,
+            "type: type type\nuser: type user\ntoken: type token\n",
+        )
+        .unwrap();
         let db = LinkDBService::in_memory().with_types_file(&types).unwrap();
         let error = AuthStorageService::from_db(db, dir.path()).unwrap_err();
         assert!(error.to_string().contains(PASSWORD_TYPE), "{error}");
