@@ -8,10 +8,12 @@
 #![allow(clippy::module_name_repetitions)]
 #![allow(clippy::uninlined_format_args)]
 
+pub mod api;
 pub mod references;
 pub mod services;
 pub mod types;
 pub mod utils;
 
+pub use api::{ILinks, ILinksError, LinkConstants, Nested, RecursiveLinks, RecursiveLinksError};
 pub use references::{Link, LinkChange, Reference};
 pub use services::link_db_service::{LinkDBError, LinkDBService, LinkFilter, NewLink};
