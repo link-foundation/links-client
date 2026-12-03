@@ -1,6 +1,6 @@
 [package]
 name = "links-client"
-version = "1.0.0"
+version = "2.0.0"
 edition = "2021"
 description = "Rust client library for link-cli (Links Theory database)"
 readme = "README.md"
@@ -10,21 +10,26 @@ keywords = ["link-cli", "links-theory", "database", "associative", "clink"]
 categories = ["database", "api-bindings"]
 repository = "https://github.com/link-foundation/links-client"
 documentation = "https://github.com/link-foundation/links-client"
-rust-version = "1.70"
+# links-notation 0.32 needs Rust 1.87
+rust-version = "1.87"
+# Pick dependency versions that build with rust-version
+resolver = "3"
 
 [lib]
 name = "links_client"
 path = "src/lib.rs"
 
 [dependencies]
-tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "process"] }
+tokio = { version = "1.0", features = ["rt-multi-thread", "macros", "process", "fs", "sync"] }
 thiserror = "1.0"
 tracing = "0.1"
 tracing-subscriber = "0.3"
-regex-lite = "0.1"
+links-notation = { version = "0.32", default-features = false }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.10"
+getrandom = "0.3"
 
 [dev-dependencies]
-tokio-test = "0.4"
 tempfile = "3.0"
 
 [lints.rust]
