@@ -405,8 +405,9 @@ class LinkDBService {
    * @param {string|number} newSource - New source reference
    * @param {string|number} newTarget - New target reference
    * @returns {Promise<object|null>} - Updated link, or null if the link does not exist.
-   *   If another link already has the new pair, clink merges the two and the
-   *   surviving link is returned.
+   *   If another link already has the new pair, clink merges the two (links that
+   *   referred to the updated link now refer to the other one, and a link that
+   *   thereby duplicates another pair is merged too) and the surviving link is returned.
    */
   async updateLink(id, newSource, newTarget) {
     checkReference(id, 'id');
