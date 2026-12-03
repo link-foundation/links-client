@@ -693,7 +693,17 @@ impl LinkDBService {
         let reference = existing.id.to_query()?;
         let query = format!("((({reference}: $s $t)) (({reference}: {substitution})))");
         let output = self.execute_query(&query, self.create_options()).await?;
-        let change = parse_changes(&output).into_iter().find(|change| {
+        let changes = parse_changes(&output);
+        // An update lists links by name: check the markers again if it
+        // changed or merged one
+        if changes
+            .iter()
+            .flat_map(|change| change.before.iter().chain(change.after.iter()))
+            .any(|link| self.types.iter().any(|marker| marker.id == link.id))
+        {
+            self.forget_types().await;
+        }
+        let change = changes.into_iter().find(|change| {
             change
                 .before
                 .as_ref()
@@ -717,15 +727,26 @@ impl LinkDBService {
             return Ok(false);
         };
         let reference = existing.id.to_query()?;
-        self.execute_query(
-            &format!("((({reference}: $s $t)) ())"),
-            QueryOptions::changes(),
-        )
-        .await?;
-        if self.types.iter().any(|link| link.id == existing.id) {
-            *self.types_ready.lock().await = None;
+        let output = self
+            .execute_query(
+                &format!("((({reference}: $s $t)) ())"),
+                QueryOptions::changes(),
+            )
+            .await?;
+        // clink lists deleted links by address, so a marker deleted along
+        // with the link cannot be recognised by name: check the markers
+        // again after any delete that took more than the link itself
+        let cascaded = parse_changes(&output).len() > 1;
+        if cascaded || self.types.iter().any(|link| link.id == existing.id) {
+            self.forget_types().await;
         }
         Ok(true)
+    }
+
+    /// Forget that the type markers are loaded, so the next
+    /// [`LinkDBService::ensure_types`] checks the database again.
+    async fn forget_types(&self) {
+        *self.types_ready.lock().await = None;
     }
 
     /// Make sure the type markers exist in the database. The first call
@@ -819,7 +840,7 @@ impl LinkDBService {
             }
         }
         self.runner.forget(&self.db_path);
-        *self.types_ready.lock().await = None;
+        self.forget_types().await;
         Ok(())
     }
 
@@ -830,7 +851,7 @@ impl LinkDBService {
             .await
         {
             Ok(_) => {
-                *self.types_ready.lock().await = None;
+                self.forget_types().await;
                 Ok(true)
             }
             Err(err) => {

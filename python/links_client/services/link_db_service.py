@@ -441,7 +441,13 @@ class LinkDBService:
             f"((({ref}: $s $t)) (({ref}: {substitution})))", changes=True,
             auto_create_missing_references=self.auto_create_missing_references,
         )
-        for change in parse_changes(output):
+        changes = parse_changes(output)
+        # An update lists links by name: check the markers again if it
+        # changed or merged one
+        if any(link and any(_same(marker["id"], link["id"]) for marker in self.types)
+               for change in changes for link in (change["before"], change["after"])):
+            self._types_ready = None
+        for change in changes:
             if change["before"] and _same(change["before"]["id"], existing["id"]) and change["after"]:
                 return change["after"]
         merged = self.find_links(source=source, target=target)
@@ -456,8 +462,12 @@ class LinkDBService:
         if not existing:
             return False
         ref = format_reference(existing["id"])
-        self.execute_query(f"((({ref}: $s $t)) ())", changes=True)
-        if any(_same(link["id"], existing["id"]) for link in self.types):
+        output = self.execute_query(f"((({ref}: $s $t)) ())", changes=True)
+        # clink lists deleted links by address, so a marker deleted along with
+        # the link cannot be recognised by name: check the markers again after
+        # any delete that took more than the link itself
+        cascaded = len(parse_changes(output)) > 1
+        if cascaded or any(_same(link["id"], existing["id"]) for link in self.types):
             self._types_ready = None
         return True
 

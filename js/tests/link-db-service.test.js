@@ -240,6 +240,25 @@ for (const backend of backends) {
       await assert.rejects(db.ensureTypes(), /conflict with the database: Link name user is already used by \(user: person user\)/);
     });
 
+    test('checks the type markers again after an update or a delete changes one', async db => {
+      await db.ensureTypes();
+
+      // An update that turns the `user` marker into something else
+      await db.updateLink('user', 'menu-item', 'user');
+      await assert.rejects(db.ensureTypes(), /conflict with the database/);
+      await assert.rejects(db.createInstance('user', 'alice'), /conflict with the database/);
+      await db.updateLink('user', 'type', 'user');
+      await db.createInstance('user', 'alice');
+
+      // A delete that removes the marker along with a link it refers to
+      await db.createInstance('menu-item', 'home');
+      await db.executeQuery('(((user: $s $t)) ((user: home user)))');
+      assert.equal(await db.deleteLink('home'), true);
+      assert.equal(await db.readLink('user'), null);
+      await db.ensureTypes();
+      assert.deepEqual(await db.readLink('user'), { id: 'user', source: 'type', target: 'user' });
+    });
+
     test('stores menu items under content names', async db => {
       const name = await db.storeMenuItem({ label: 'Home', to: '/' });
       assert.equal(name, contentName('menu-item', { label: 'Home', to: '/' }));

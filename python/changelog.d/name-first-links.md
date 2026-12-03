@@ -20,6 +20,7 @@
 - `MenuStorageService.delete_menu_item` and `LinkDBService.delete_menu_item` delete only menu items and return False for other names; deleting a type marker would have cascaded to all of its instances.
 - `AuthStorageService.delete_user`, `delete_token` and `delete_password` delete only users, tokens and passwords and return False for other names, such as the type markers.
 - The name `*` is always quoted: clink reads an unquoted `*` as "any link", so updating or deleting the link named `*` would have changed every link.
+- `update_link` and `delete_link` make the next `ensure_types` check the type markers again when they change a marker or delete more than one link (clink lists deleted links by address, so a marker removed by a cascade cannot be recognised by name), instead of reusing a stale result.
 - Menu items whose stored data is empty, such as a group that only has children, are no longer dropped from `get_menu_structure` and `get_all_menu_items`.
 - Content names hash the JSON text that JavaScript's `JSON.stringify` writes (new `links_client.js_json.stringify`) instead of `json.dumps(sort_keys=True)`, so every item, including items with integer-like keys or numbers such as `1.0`, gets the same `menu-item-<hash>` name as in the JavaScript client.
 

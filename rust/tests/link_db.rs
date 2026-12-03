@@ -6,6 +6,7 @@
 
 mod support;
 
+use links_client::services::QueryOptions;
 use links_client::types::{
     self, DEFAULT_TYPES_ORIGIN, MENU_ITEM_TYPE, PASSWORD_TYPE, SEQUENCE_TYPE, TOKEN_TYPE,
     TYPE_TYPE, USER_TYPE,
@@ -271,6 +272,43 @@ fn type_markers_come_from_types_lino_and_are_written_once() {
         assert_eq!(
             db.create_instance(MENU_ITEM_TYPE, "about").await.unwrap(),
             Link::new("about", MENU_ITEM_TYPE, "about")
+        );
+    });
+}
+
+#[test]
+fn type_markers_are_checked_again_after_an_update_or_a_delete_changes_one() {
+    on_each_backend(|fixture| async move {
+        let db = fixture.db("changed-types.links");
+        db.ensure_types(false).await.unwrap();
+
+        // An update that turns the `user` marker into something else
+        db.update_link(USER_TYPE, MENU_ITEM_TYPE, USER_TYPE)
+            .await
+            .unwrap();
+        let error = db.ensure_types(false).await.unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        let error = db.create_instance(USER_TYPE, "alice").await.unwrap_err();
+        assert!(error.to_string().contains("conflict"), "{error}");
+        db.update_link(USER_TYPE, TYPE_TYPE, USER_TYPE)
+            .await
+            .unwrap();
+        db.create_instance(USER_TYPE, "alice").await.unwrap();
+
+        // A delete that removes the marker along with a link it refers to
+        db.create_instance(MENU_ITEM_TYPE, "home").await.unwrap();
+        db.execute_query(
+            "(((user: $s $t)) ((user: home user)))",
+            QueryOptions::default(),
+        )
+        .await
+        .unwrap();
+        assert!(db.delete_link("home").await.unwrap());
+        assert_eq!(db.read_link(USER_TYPE).await.unwrap(), None);
+        db.ensure_types(false).await.unwrap();
+        assert_eq!(
+            db.read_link(USER_TYPE).await.unwrap(),
+            Some(Link::new(USER_TYPE, TYPE_TYPE, USER_TYPE))
         );
     });
 }

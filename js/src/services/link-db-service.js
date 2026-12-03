@@ -450,7 +450,15 @@ class LinkDBService {
       changes: true,
       autoCreateMissingReferences: this.autoCreateMissingReferences
     });
-    const change = parseChanges(output).find(item => item.before && item.before.id === existing.id);
+    const changes = parseChanges(output);
+    // An update lists links by name: check the markers again if it changed
+    // or merged one
+    const touched = changes.flatMap(item => [item.before, item.after])
+      .some(link => link && this.types.some(marker => marker.id === link.id));
+    if (touched) {
+      this._typesReady = null;
+    }
+    const change = changes.find(item => item.before && item.before.id === existing.id);
     if (change && change.after) {
       return change.after;
     }
@@ -469,8 +477,12 @@ class LinkDBService {
       return false;
     }
     const ref = formatReference(existing.id);
-    await this.executeQuery(`(((${ref}: $s $t)) ())`, { changes: true });
-    if (this.types.some(link => link.id === existing.id)) {
+    const output = await this.executeQuery(`(((${ref}: $s $t)) ())`, { changes: true });
+    // clink lists deleted links by address, so a marker deleted along with
+    // the link cannot be recognised by name: check the markers again after
+    // any delete that took more than the link itself
+    const cascaded = parseChanges(output).length > 1;
+    if (cascaded || this.types.some(link => link.id === existing.id)) {
       this._typesReady = null;
     }
     return true;

@@ -246,6 +246,26 @@ class TestSharedScenarios:
         with pytest.raises(ValueError, match=r"conflict with the database: Link name user is already used by \(user: person user\)"):
             link_db.ensure_types()
 
+    def test_checks_the_type_markers_again_after_an_update_or_a_delete_changes_one(self, link_db):
+        link_db.ensure_types()
+
+        # An update that turns the `user` marker into something else
+        link_db.update_link("user", "menu-item", "user")
+        with pytest.raises(ValueError, match="conflict with the database"):
+            link_db.ensure_types()
+        with pytest.raises(ValueError, match="conflict with the database"):
+            link_db.create_instance("user", "alice")
+        link_db.update_link("user", "type", "user")
+        link_db.create_instance("user", "alice")
+
+        # A delete that removes the marker along with a link it refers to
+        link_db.create_instance("menu-item", "home")
+        link_db.execute_query("(((user: $s $t)) ((user: home user)))")
+        assert link_db.delete_link("home") is True
+        assert link_db.read_link("user") is None
+        link_db.ensure_types()
+        assert link_db.read_link("user") == {"id": "user", "source": "type", "target": "user"}
+
     def test_stores_menu_items_under_content_names(self, link_db):
         name = link_db.store_menu_item({"label": "Home", "to": "/"})
         assert name == content_name("menu-item", {"label": "Home", "to": "/"})
