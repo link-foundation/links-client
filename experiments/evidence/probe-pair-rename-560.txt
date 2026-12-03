@@ -1,0 +1,59 @@
+5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+== () ((a: x y))
+() ((x: x x))
+() ((y: y y))
+() ((a: x y))
+-- after
+(x: x x)
+(y: y y)
+(a: x y)
+== () ((b: x y))
+((b: x y)) ((b: x y))
+-- after
+(x: x x)
+(y: y y)
+(b: x y)
+== () ((x z))
+() ((z: z z))
+() ((5: x z))
+-- after
+(x: x x)
+(y: y y)
+(b: x y)
+(z: z z)
+(5: x z)
+== () ((c: x z))
+((c: x z)) ((c: x z))
+-- after
+(x: x x)
+(y: y y)
+(b: x y)
+(z: z z)
+(c: x z)
+== () ((d: x w) (e: x w))
+() ((w: w w))
+() ((e: x w))
+-- after
+(x: x x)
+(y: y y)
+(b: x y)
+(z: z z)
+(c: x z)
+(w: w w)
+(e: x w)
+== read address 1 (printed by name)
+((x: x x)) ((x: x x))
+== () ((zz: 1 2))
+((zz: x y)) ((zz: x y))
+-- after
+(x: x x)
+(y: y y)
+(zz: x y)
+(z: z z)
+(c: x z)
+(w: w w)
+(e: x w)
+== database files
+pair.links
+pair.links.lock
+pair.names.links

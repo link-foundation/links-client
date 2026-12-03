@@ -9,6 +9,7 @@ issue #28. Each file starts with the `clink --version` line it was produced with
 | `probe-zero-222.txt`, `probe-zero-560.txt` | `probe_clink_zero_and_cycles.sh` | 2.2.2, 5.6.0 |
 | `probe-refs-560.txt` | `probe_clink_reference_forms.sh` | 5.6.0 |
 | `probe-missing-560.txt` | `probe_clink_missing_name.sh` | 5.6.0 |
+| `probe-pair-rename-560.txt` | `probe_clink_pair_rename.sh` | 5.6.0 |
 
 Findings the clients rely on:
 
@@ -27,3 +28,11 @@ Findings the clients rely on:
 - Large addresses such as `999999999` exhaust memory in 5.6.0 (`probe-refs-560.txt`);
   the probes run with `DOTNET_GCHeapHardLimit` and `timeout`, and the clients no
   longer derive addresses from hashes.
+- Doublets are unique, and giving a new name to a pair that already exists renames
+  the existing link: after `(a: x y)`, the query `() ((b: x y))` leaves only `b`
+  (`probe-pair-rename-560.txt`). Bare numbers are addresses, and a named link is
+  printed by name, so `(zz: 1 2)` can rename a link that is never written as `1 2`.
+  The clients resolve such addresses to names and refuse both a name that is in use
+  with another pair and a pair that belongs to another link.
+- Names live next to the links file, in `<stem>.names.links`, with a `<db>.lock`
+  file; removing a database means removing all three (`databaseFiles` in JS).

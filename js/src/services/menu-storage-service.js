@@ -3,7 +3,6 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import LinkDBService, { contentName, NULL_ADDRESS } from './link-db-service.js';
-import { formatReference } from '../references.js';
 import logger from '../utils/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -145,24 +144,18 @@ class MenuStorageService {
   async _storeLinks(itemIds, relations) {
     await this.linkDB.ensureTypes();
     const links = await this.linkDB.readAllLinks();
-    const known = new Set(readMenuGraph(links).items);
-    for (const itemId of itemIds) {
-      const current = links.find(link => link.id === itemId);
-      if (current && !(current.source === MENU_ITEM_TYPE && current.target === itemId)) {
-        throw new Error(`Link name ${formatReference(itemId)} is already used by another link`);
-      }
-      known.add(itemId);
-    }
+    const known = new Set([...readMenuGraph(links).items, ...itemIds]);
     for (const { parent } of relations) {
       if (!known.has(parent)) {
         throw new Error(`Parent menu item ${String(parent)} does not exist`);
       }
     }
     const unique = [...new Set(itemIds)];
+    // createLinks refuses names that are used by other links
     await this.linkDB.createLinks([
       ...unique.map(itemId => ({ id: itemId, source: MENU_ITEM_TYPE, target: itemId })),
       ...relations.map(({ child, parent }) => ({ source: child, target: parent }))
-    ]);
+    ], { existing: links });
   }
 
   /**

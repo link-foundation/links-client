@@ -1,15 +1,33 @@
 // ILinks.js - Universal flat API compatible with Platform.Data ILinks interface
-import LinkDBService from '../services/link-db-service.js';
+import LinkDBService, { NULL_ADDRESS } from '../services/link-db-service.js';
+import { isReference } from '../references.js';
 import logger from '../utils/logger.js';
 
 /**
+ * Check whether a restriction element is a variable. clink writes variables
+ * as `$name` (the universal read form is `((($i: $s $t)) (($i: $s $t)))`); a
+ * variable matches any reference. Names starting with `$` cannot be stored, so
+ * a variable never collides with a name.
+ * @param {unknown} value - Restriction element
+ * @returns {boolean} - True for variables
+ */
+export function isVariable(value) {
+  return typeof value === 'string' && value.startsWith('$');
+}
+
+/**
  * Constants for ILinks operations
+ *
+ * - `Null` is address 0, which clink reads as "no link": it is never stored,
+ *   so a restriction that contains it matches nothing.
+ * - `Any` is a variable, as in clink queries; it matches any reference.
  */
 class LinksConstants {
   constructor() {
     this.Continue = Symbol('Continue');
     this.Break = Symbol('Break');
-    this.Any = 0; // Use 0 to represent "any" in restrictions
+    this.Null = NULL_ADDRESS;
+    this.Any = '$any';
   }
 }
 
@@ -17,11 +35,19 @@ class LinksConstants {
  * ILinks - Universal flat Turing complete API for Links
  * Compatible with https://github.com/linksplatform/Data/blob/main/csharp/Platform.Data/ILinks.cs
  *
- * Flat meaning it only works with a single link at a time.
+ * Flat meaning it only works with a single link at a time. References are
+ * names or addresses (see references.js); a restriction is `[id]`,
+ * `[source, target]` or `[id, source, target]` where each element is a
+ * reference or a variable such as `constants.Any`.
  */
 class ILinks {
-  constructor(dbPath = null) {
-    this.db = new LinkDBService(dbPath);
+  /**
+   * @param {string|null} [dbPath] - Database file
+   * @param {object} [options] - Options passed to LinkDBService
+   * @param {LinkDBService} [options.linkDB] - Link database to use instead
+   */
+  constructor(dbPath = null, options = {}) {
+    this.db = options.linkDB ?? new LinkDBService(dbPath, options);
     this.constants = new LinksConstants();
   }
 
@@ -35,20 +61,13 @@ class ILinks {
 
   /**
    * Count links matching the restriction
-   * @param {Array<number>|null} restriction - Array [id] or [id, source, target] to filter links, null for all
+   * @param {Array<string|number>|null} restriction - Array [id], [source, target] or [id, source, target], null for all
    * @returns {Promise<number>} - Number of matching links
    */
   async count(restriction = null) {
     try {
       const allLinks = await this.db.readAllLinks();
-
-      if (!restriction || restriction.length === 0) {
-        return allLinks.length;
-      }
-
-      // Filter based on restriction
-      const filtered = this._filterLinks(allLinks, restriction);
-      return filtered.length;
+      return this._filterLinks(allLinks, restriction).length;
     } catch (error) {
       logger.error({ error: error.message }, 'Failed to count links');
       throw error;
@@ -57,7 +76,7 @@ class ILinks {
 
   /**
    * Iterate through links matching restriction, calling handler for each
-   * @param {Array<number>|null} restriction - Array to filter links, null for all
+   * @param {Array<string|number>|null} restriction - Array to filter links, null for all
    * @param {Function|null} handler - Callback function(link) that returns Continue or Break
    * @returns {Promise<Symbol>} - Continue if completed, Break if interrupted
    */
@@ -86,9 +105,11 @@ class ILinks {
 
   /**
    * Create a new link
-   * @param {Array<number>|null} substitution - Array [source, target] or [id, source, target]
+   * @param {Array<string|number>|null} substitution - Array [source, target] or [id, source, target].
+   *   A name in the id position creates a named link `(id: source target)`;
+   *   `Any`, `Null`, null or undefined there lets clink assign an address.
    * @param {Function|null} handler - Callback function for changes
-   * @returns {Promise<number>} - Created link ID
+   * @returns {Promise<string|number>} - Name or address of the created link
    */
   async create(substitution = null, handler = null) {
     try {
@@ -96,8 +117,17 @@ class ILinks {
         throw new Error('Substitution must contain at least [source, target]');
       }
 
-      const [source, target] = substitution;
-      const link = await this.db.createLink(source, target);
+      const [id, source, target] = substitution.length === 2
+        ? [null, substitution[0], substitution[1]]
+        : substitution;
+      let link;
+      if (id === null || id === undefined || id === this.constants.Null || isVariable(id)) {
+        link = await this.db.createLink(source, target);
+      } else if (typeof id === 'string') {
+        link = await this.db.createNamedLink(id, source, target);
+      } else {
+        throw new TypeError(`clink assigns addresses itself; use a name instead of address ${String(id)}`);
+      }
 
       if (handler) {
         await handler({ before: null, after: link });
@@ -112,10 +142,12 @@ class ILinks {
 
   /**
    * Update existing links matching restriction
-   * @param {Array<number>|null} restriction - Array to filter links to update
-   * @param {Array<number>|null} substitution - New values [source, target] or [id, source, target]
+   * @param {Array<string|number>|null} restriction - Array to filter links to update
+   * @param {Array<string|number>|null} substitution - New values [source, target] or [id, source, target]
    * @param {Function|null} handler - Callback function for changes
-   * @returns {Promise<number>} - Updated link ID
+   * @returns {Promise<string|number>} - Name or address of the updated link. When
+   *   another link already had the new pair, clink merges the two and the
+   *   surviving link is reported.
    */
   async update(restriction = null, substitution = null, handler = null) {
     try {
@@ -141,6 +173,9 @@ class ILinks {
 
       const before = { ...linkToUpdate };
       const updated = await this.db.updateLink(linkToUpdate.id, newSource, newTarget);
+      if (!updated) {
+        throw new Error(`Link ${String(linkToUpdate.id)} disappeared before it could be updated`);
+      }
 
       if (handler) {
         await handler({ before, after: updated });
@@ -154,10 +189,11 @@ class ILinks {
   }
 
   /**
-   * Delete links matching restriction
-   * @param {Array<number>|null} restriction - Array to filter links to delete
+   * Delete links matching restriction. clink also deletes the links that
+   * refer to the deleted one.
+   * @param {Array<string|number>|null} restriction - Array to filter links to delete
    * @param {Function|null} handler - Callback function for changes
-   * @returns {Promise<number>} - Deleted link ID
+   * @returns {Promise<string|number>} - Name or address of the deleted link
    */
   async delete(restriction = null, handler = null) {
     try {
@@ -192,29 +228,33 @@ class ILinks {
    * Helper method to filter links based on restriction
    * @private
    * @param {Array<object>} links - All links
-   * @param {Array<number>|null} restriction - Restriction array
+   * @param {Array<string|number>|null} restriction - Restriction array
    * @returns {Array<object>} - Filtered links
    */
   _filterLinks(links, restriction) {
     if (!restriction || restriction.length === 0) {
       return links;
     }
+    for (const element of restriction) {
+      if (!isVariable(element) && !isReference(element)) {
+        throw new TypeError(`Restriction elements must be names, addresses or variables, got ${String(element)}`);
+      }
+    }
+
+    const matches = (pattern, value) => isVariable(pattern) || pattern === value;
 
     return links.filter(link => {
       if (restriction.length === 1) {
         // [id] - match by ID
-        return restriction[0] === this.constants.Any || link.id === restriction[0];
+        return matches(restriction[0], link.id);
       } else if (restriction.length === 2) {
         // [source, target] - match by source and target
-        return (restriction[0] === this.constants.Any || link.source === restriction[0]) &&
-               (restriction[1] === this.constants.Any || link.target === restriction[1]);
-      } else if (restriction.length >= 3) {
-        // [id, source, target] - match all three
-        return (restriction[0] === this.constants.Any || link.id === restriction[0]) &&
-               (restriction[1] === this.constants.Any || link.source === restriction[1]) &&
-               (restriction[2] === this.constants.Any || link.target === restriction[2]);
+        return matches(restriction[0], link.source) && matches(restriction[1], link.target);
       }
-      return false;
+      // [id, source, target] - match all three
+      return matches(restriction[0], link.id) &&
+             matches(restriction[1], link.source) &&
+             matches(restriction[2], link.target);
     });
   }
 }

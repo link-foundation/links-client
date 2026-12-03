@@ -1,6 +1,7 @@
 // LinkDBService.js - Service wrapper for link-cli (clink) database operations
 import { execFile } from 'child_process';
 import { createHash } from 'crypto';
+import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import logger from '../utils/logger.js';
@@ -36,6 +37,24 @@ export function contentName(prefix, content) {
   return `${prefix}-${hash.slice(0, 12)}`;
 }
 
+/**
+ * Files clink keeps for a database: the links file, its lock file and the
+ * names file `<directory>/<stem>.names.links`.
+ * @param {string} dbPath - Database file
+ * @returns {Array<string>} - File paths
+ */
+export function databaseFiles(dbPath) {
+  const { dir, name } = path.parse(dbPath);
+  return [dbPath, `${dbPath}.lock`, path.join(dir, `${name}.names.links`)];
+}
+
+function checkName(value) {
+  if (typeof value !== 'string') {
+    throw new TypeError(`clink assigns addresses itself; use a name instead of address ${String(value)}`);
+  }
+  return checkReference(value, 'name');
+}
+
 function checkReference(value, role) {
   if (value === NULL_ADDRESS) {
     throw new TypeError(`${role} 0 is NULL ("no link") in clink and cannot be stored; use a name or an existing address`);
@@ -47,7 +66,52 @@ function checkReference(value, role) {
 }
 
 function samePair(link, source, target) {
-  return link !== null && link.source === source && link.target === target;
+  return link !== null && link !== undefined && link.source === source && link.target === target;
+}
+
+function describe(link) {
+  return `(${formatReference(link.id)}: ${formatReference(link.source)} ${formatReference(link.target)})`;
+}
+
+/**
+ * Check named links against the stored links before they are created.
+ *
+ * clink silently rewrites data in two cases, so both are errors here:
+ * - the name is in use with another pair: clink would redefine that link;
+ * - the pair is in use under another id: doublets are unique, so clink would
+ *   rename that link (the old name or address stops printing).
+ *
+ * @param {Array<object>} links - Links to create
+ * @param {Array<object>} existing - Stored links
+ * @returns {Array<object>} - Named links that already exist and need no query
+ */
+export function checkNamedLinks(links, existing) {
+  const byId = new Map(existing.map(link => [link.id, link]));
+  const byPair = new Map();
+  const pairKey = (source, target) => JSON.stringify([source, target]);
+  for (const link of existing) {
+    byPair.set(pairKey(link.source, link.target), link);
+  }
+  const present = [];
+  const planned = new Map();
+  for (const link of links) {
+    if (link.id === undefined || link.id === null) continue;
+    const current = byId.get(link.id);
+    if (current) {
+      if (!samePair(current, link.source, link.target)) {
+        throw new Error(`Link name ${formatReference(link.id)} is already used by ${describe(current)}`);
+      }
+      present.push(current);
+      continue;
+    }
+    const key = pairKey(link.source, link.target);
+    const owner = byPair.get(key) ?? planned.get(key);
+    if (owner && owner.id !== link.id) {
+      throw new Error(`Cannot create ${describe(link)}: the pair already belongs to ${describe(owner)}, and doublets are unique, so clink would rename that link`);
+    }
+    planned.set(key, link);
+  }
+  return present;
 }
 
 /**
@@ -169,42 +233,89 @@ class LinkDBService {
 
     // With auto-create clink also reports the point links it created for
     // missing references, and not necessarily in query order.
-    const change = parseChanges(output).find(item => samePair(item.after, source, target));
+    const changes = parseChanges(output);
+    const change = changes.find(item => samePair(item.after, source, target));
     if (change) {
       return change.after;
+    }
+    // An address that belongs to a named link is printed as that name.
+    const aliases = await this._resolveAddresses([source, target]);
+    const resolved = changes.find(item => samePair(
+      item.after, aliases.get(source) ?? source, aliases.get(target) ?? target
+    ));
+    if (resolved) {
+      return resolved.after;
     }
 
     throw new Error('Failed to parse created link');
   }
 
   /**
+   * Map the numeric references that are addresses of named links to those
+   * names, since clink prints such links by name. Addresses of anonymous
+   * links and missing addresses are left out.
+   * @private
+   * @param {Array<string|number>} references - References to resolve
+   * @param {Array<object>|null} [existing] - Stored links, to skip known addresses
+   * @returns {Promise<Map<number, string|number>>} - Address to printed reference
+   */
+  async _resolveAddresses(references, existing = null) {
+    const known = new Set((existing ?? []).map(link => link.id));
+    const aliases = new Map();
+    for (const reference of new Set(references)) {
+      if (typeof reference !== 'number' || reference === NULL_ADDRESS || known.has(reference)) continue;
+      const link = await this.readLink(reference);
+      if (link && link.id !== reference) {
+        aliases.set(reference, link.id);
+      }
+    }
+    return aliases;
+  }
+
+  /**
+   * Replace addresses of named links by their names, then check the links
+   * with checkNamedLinks.
+   * @private
+   * @param {Array<object>} links - Links to create
+   * @param {Array<object>} existing - Stored links
+   * @returns {Promise<{links: Array<object>, present: Array<object>}>} - Resolved links
+   *   and the named links that already exist
+   */
+  async _prepareLinks(links, existing) {
+    const aliases = await this._resolveAddresses(
+      links.flatMap(link => [link.source, link.target]), existing
+    );
+    const resolve = reference => aliases.get(reference) ?? reference;
+    const resolved = links.map(link => ({ ...link, source: resolve(link.source), target: resolve(link.target) }));
+    return { links: resolved, present: checkNamedLinks(resolved, existing) };
+  }
+
+  /**
    * Create a named link `(name: source target)`, for example
    * `(home: menu-item home)`. Creating it again is a no-op. A name that is
-   * already used by a link with another source or target is an error, because
-   * clink would otherwise replace or merge the existing link.
+   * already used with another pair, or a pair that already belongs to another
+   * link, is an error, because clink would redefine or rename that link.
    * @param {string} name - Link name
    * @param {string|number} source - Source reference
    * @param {string|number} target - Target reference
    * @returns {Promise<object>} - Created or existing link
    */
   async createNamedLink(name, source, target) {
-    const id = checkReference(name, 'name');
-    const existing = await this.readLink(name);
+    const id = checkName(name);
+    checkReference(source, 'source');
+    checkReference(target, 'target');
+    const { links: [link], present: [existing] } = await this._prepareLinks(
+      [{ id: name, source, target }], await this.readAllLinks()
+    );
     if (existing) {
-      if (samePair(existing, source, target)) {
-        return existing;
-      }
-      throw new Error(`Link name ${id} is already used by (${id}: ${formatReference(existing.source)} ${formatReference(existing.target)})`);
+      return existing;
     }
-    const query = `() ((${id}: ${checkReference(source, 'source')} ${checkReference(target, 'target')}))`;
+    const query = `() ((${id}: ${formatReference(link.source)} ${formatReference(link.target)}))`;
     const output = await this.executeQuery(query, {
       changes: true,
       autoCreateMissingReferences: this.autoCreateMissingReferences
     });
-    const changes = parseChanges(output);
-    const change = changes.find(item => item.after && item.after.id === name)
-      // The pair already belonged to another link: clink keeps that link
-      || changes.find(item => samePair(item.after, source, target));
+    const change = parseChanges(output).find(item => item.after && item.after.id === name);
     if (change) {
       return change.after;
     }
@@ -214,16 +325,26 @@ class LinkDBService {
   /**
    * Create several links in one query. Named links are `{id, source, target}`,
    * anonymous ones `{source, target}`. Names may refer to each other in any order.
-   * @param {Array<{id?: string|number, source: string|number, target: string|number}>} links - Links
+   * Named links are checked like in createNamedLink first.
+   * @param {Array<{id?: string, source: string|number, target: string|number}>} links - Links
+   * @param {object} [options] - Options
+   * @param {Array<object>} [options.existing] - Stored links, when the caller has just read them
    * @returns {Promise<Array<object>>} - Resulting links, in input order
    */
-  async createLinks(links) {
+  async createLinks(links, options = {}) {
     if (!Array.isArray(links) || links.length === 0) {
       return [];
     }
+    for (const link of links) {
+      checkReference(link.source, 'source');
+      checkReference(link.target, 'target');
+      if (link.id !== undefined && link.id !== null) checkName(link.id);
+    }
+    const prepared = await this._prepareLinks(links, options.existing ?? await this.readAllLinks());
+    links = prepared.links;
     const parts = links.map(link => {
-      const pair = `${checkReference(link.source, 'source')} ${checkReference(link.target, 'target')}`;
-      return link.id === undefined || link.id === null ? `(${pair})` : `(${checkReference(link.id, 'name')}: ${pair})`;
+      const pair = `${formatReference(link.source)} ${formatReference(link.target)}`;
+      return link.id === undefined || link.id === null ? `(${pair})` : `(${formatReference(link.id)}: ${pair})`;
     });
     const output = await this.executeQuery(`() (${parts.join(' ')})`, {
       changes: true,
@@ -262,7 +383,10 @@ class LinkDBService {
     const output = await this.executeQuery(query, { changes: true });
     // clink treats a name that does not exist like a variable in this
     // position and matches every link, so keep only the requested one.
-    const match = parseChanges(output).find(change => change.after && change.after.id === id);
+    const changes = parseChanges(output).filter(change => change.after);
+    const match = changes.find(change => change.after.id === id) ??
+      // An address matches at most one link; a named link prints its name.
+      (typeof id === 'number' && changes.length === 1 ? changes[0] : null);
     return match ? match.after : null;
   }
 
@@ -288,22 +412,27 @@ class LinkDBService {
    *   surviving link is returned.
    */
   async updateLink(id, newSource, newTarget) {
-    const ref = checkReference(id, 'id');
+    checkReference(id, 'id');
     const substitution = `${checkReference(newSource, 'source')} ${checkReference(newTarget, 'target')}`;
     const existing = await this.readLink(id);
     if (!existing) {
       return null;
     }
+    const ref = formatReference(existing.id);
     const query = `(((${ref}: $s $t)) ((${ref}: ${substitution})))`;
     const output = await this.executeQuery(query, {
       changes: true,
       autoCreateMissingReferences: this.autoCreateMissingReferences
     });
-    const change = parseChanges(output).find(item => item.before && item.before.id === id);
+    const change = parseChanges(output).find(item => item.before && item.before.id === existing.id);
     if (change && change.after) {
       return change.after;
     }
-    const [merged] = await this.findLinks({ source: newSource, target: newTarget });
+    const aliases = await this._resolveAddresses([newSource, newTarget]);
+    const [merged] = await this.findLinks({
+      source: aliases.get(newSource) ?? newSource,
+      target: aliases.get(newTarget) ?? newTarget
+    });
     return merged || null;
   }
 
@@ -317,9 +446,9 @@ class LinkDBService {
     if (!existing) {
       return false;
     }
-    const ref = formatReference(id);
+    const ref = formatReference(existing.id);
     await this.executeQuery(`(((${ref}: $s $t)) ())`, { changes: true });
-    if (this.types.some(link => link.id === id)) {
+    if (this.types.some(link => link.id === existing.id)) {
       this._typesReady = null;
     }
     return true;
@@ -336,13 +465,12 @@ class LinkDBService {
     if (!this._typesReady || force) {
       this._typesReady = (async () => {
         const existing = await this.readAllLinks();
-        for (const marker of this.types) {
-          const current = existing.find(link => link.id === marker.id);
-          if (current && !samePair(current, marker.source, marker.target)) {
-            throw new Error(`Type marker ${formatReference(marker.id)} conflicts with the stored link (${formatReference(current.id)}: ${formatReference(current.source)} ${formatReference(current.target)})`);
-          }
+        try {
+          checkNamedLinks(this.types, existing);
+        } catch (error) {
+          throw new Error(`Type markers from ${this.typesPath} conflict with the database: ${error.message}`);
         }
-        return this.createLinks(this.types);
+        return this.createLinks(this.types, { existing });
       })();
       this._typesReady.catch(() => {
         this._typesReady = null;
@@ -408,6 +536,15 @@ class LinkDBService {
    */
   async deleteMenuItem(linkId) {
     return await this.deleteLink(linkId);
+  }
+
+  /**
+   * Remove the database files (links, names and lock files).
+   * @returns {Promise<void>}
+   */
+  async removeDatabase() {
+    await Promise.all(databaseFiles(this.dbPath).map(file => fs.rm(file, { force: true })));
+    this._typesReady = null;
   }
 
   /**
