@@ -1,0 +1,119 @@
+5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+
+## (b: a a) with a missing: a is created as a point, then renamed to b
+== () ((b: a a))
+() ((b: b b))
+-- after
+(b: b b)
+
+## (a: b b) before b is defined in the same batch: b starts as a point
+== () ((a: b b) (b: a a))
+() ((b: b b))
+-- after
+(b: b b)
+
+## the same with (b: c d): a ends up as a point
+== () ((a: b b) (b: c d))
+() ((c: c c))
+() ((d: d d))
+() ((a: a a))
+() ((b: c d))
+-- after
+(c: c c)
+(d: d d)
+(a: a a)
+(b: c d)
+
+## (p: q q) after q is defined earlier in the batch works
+== () ((q: r s) (p: q q))
+() ((r: r r))
+() ((s: s s))
+() ((q: r s))
+() ((p: q q))
+-- after
+(r: r r)
+(s: s s)
+(q: r s)
+(p: q q)
+
+## update to (m m) with m missing: a is merged into the new point m
+== () ((a: x y) (a w))
+() ((w: w w))
+() ((x: x x))
+() ((y: y y))
+() ((a: x y))
+() ((5: a w))
+-- after
+(w: w w)
+(x: x x)
+(y: y y)
+(a: x y)
+(5: a w)
+== (((a: $s $t)) ((a: m m)))
+((4: x y)) ()
+((5: 4 w)) ((5: m w))
+() ((m: m m))
+-- after
+(w: w w)
+(x: x x)
+(y: y y)
+(5: m w)
+(m: m m)
+
+## a two-cycle created in one batch, deleted from one end
+== () ((a: b x) (b: a x) (loop: loop x) (loop a))
+() ((x: x x))
+() ((b: a x))
+() ((a: b x))
+() ((loop: loop x))
+() ((5: loop a))
+-- after
+(x: x x)
+(b: a x)
+(a: b x)
+(loop: loop x)
+(5: loop a)
+== (((a: $s $t)) ())
+((3: 2 x)) ()
+((2: 3 x)) ()
+((5: loop 3)) ()
+-- after
+(x: x x)
+(loop: loop x)
+
+## a two-cycle made by updates, deleted from one end
+== () ((a: x y) (b: x z))
+() ((x: x x))
+() ((y: y y))
+() ((z: z z))
+() ((a: x y))
+() ((b: x z))
+-- after
+(x: x x)
+(y: y y)
+(z: z z)
+(a: x y)
+(b: x z)
+== (((a: $s $t)) ((a: b b)))
+((a: x y)) ((a: b b))
+-- after
+(x: x x)
+(y: y y)
+(z: z z)
+(a: b b)
+(b: x z)
+== (((b: $s $t)) ((b: a a)))
+((b: x z)) ((b: a a))
+-- after
+(x: x x)
+(y: y y)
+(z: z z)
+(a: b b)
+(b: a a)
+== (((b: $s $t)) ())
+((5: 4 4)) ()
+((4: 5 5)) ()
+-- after
+(x: x x)
+(y: y y)
+(z: z z)

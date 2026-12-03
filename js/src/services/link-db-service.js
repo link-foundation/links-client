@@ -73,10 +73,13 @@ function samePair(link, source, target) {
 /**
  * Check named links against the stored links before they are created.
  *
- * clink silently rewrites data in two cases, so both are errors here:
+ * clink silently rewrites data in these cases, so they are errors here:
  * - the name is in use with another pair: clink would redefine that link;
  * - the pair is in use under another id: doublets are unique, so clink would
- *   rename that link (the old name or address stops printing).
+ *   rename that link (the old name or address stops printing);
+ * - the link is `(n: r r)` and `r` is neither stored nor defined earlier in the
+ *   batch: clink first makes `r` the point `(r: r r)`, which owns the pair, and
+ *   then renames that point to `n` instead of storing `(n: r r)`.
  *
  * @param {Array<object>} links - Links to create
  * @param {Array<object>} existing - Stored links
@@ -91,6 +94,7 @@ export function checkNamedLinks(links, existing) {
   }
   const present = [];
   const planned = new Map();
+  const defined = new Set();
   for (const link of links) {
     if (link.id === undefined || link.id === null) continue;
     const current = byId.get(link.id);
@@ -99,8 +103,15 @@ export function checkNamedLinks(links, existing) {
         throw new Error(`Link name ${formatReference(link.id)} is already used by ${formatLink(current)}`);
       }
       present.push(current);
+      defined.add(link.id);
       continue;
     }
+    if (link.source === link.target && link.source !== link.id && typeof link.source === 'string' &&
+        !byId.has(link.source) && !defined.has(link.source)) {
+      const point = formatLink({ id: link.source, source: link.source, target: link.source });
+      throw new Error(`Cannot create ${formatLink(link)}: ${formatReference(link.source)} is not stored yet, so clink would create the point ${point} first, and doublets are unique, so clink would rename that point instead; create ${formatReference(link.source)} first`);
+    }
+    defined.add(link.id);
     const key = pairKey(link.source, link.target);
     const owner = byPair.get(key) ?? planned.get(key);
     if (owner && owner.id !== link.id) {
@@ -415,6 +426,13 @@ class LinkDBService {
     const existing = await this.readLink(id);
     if (!existing) {
       return null;
+    }
+    if (newSource === newTarget && typeof newSource === 'string' && newSource !== existing.id &&
+        !(await this.readLink(newSource))) {
+      // clink would create the point (r: r r), which owns the new pair, and
+      // merge the updated link into it.
+      const point = formatLink({ id: newSource, source: newSource, target: newSource });
+      throw new Error(`Cannot update ${formatLink(existing)} to (${substitution}): ${formatReference(newSource)} does not exist, so clink would create the point ${point} and merge the link into it; create ${formatReference(newSource)} first`);
     }
     const ref = formatReference(existing.id);
     const query = `(((${ref}: $s $t)) ((${ref}: ${substitution})))`;

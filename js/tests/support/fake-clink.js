@@ -10,6 +10,8 @@
 //   `(name: name name)`;
 // - a new name given to an existing pair renames that link, and a name already
 //   in use with another pair redefines that link;
+// - a batch registers its new names first as points, then defines them in
+//   order; `(n: r r)` with r missing is created as the point r renamed to n;
 // - update to a pair that already exists merges the updated link into the
 //   link that has the pair (see _merge);
 // - delete removes every link that refers to the deleted one, transitively.
@@ -113,6 +115,12 @@ export class FakeClink {
       const target = this._resolve(node.values[1], autoCreate, out);
       const address = name === null ? null : this.names.get(name);
       const owner = this._findPair(source, target);
+      if (owner !== null && owner !== address && fresh.has(owner)) {
+        // (a: b b) before b is defined: b is still a point here. clink 5.6.0
+        // then loses one of the links in ways this emulator does not copy
+        // (experiments/evidence/probe-points-560.txt); LinkDBService refuses it.
+        throw new Error(`FakeClink does not emulate ${node.toString()} colliding with the point ${this._printLink(owner)}`);
+      }
       if (address === null) {
         if (owner !== null) {
           out.push(`(${this._printLink(owner)}) (${this._printLink(owner)})`);

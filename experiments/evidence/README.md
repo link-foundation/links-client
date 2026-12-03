@@ -10,6 +10,7 @@ issue #28. Each file starts with the `clink --version` line it was produced with
 | `probe-refs-560.txt` | `probe_clink_reference_forms.sh` | 5.6.0 |
 | `probe-missing-560.txt` | `probe_clink_missing_name.sh` | 5.6.0 |
 | `probe-pair-rename-560.txt` | `probe_clink_pair_rename.sh` | 5.6.0 |
+| `probe-points-560.txt` | `probe_clink_point_collisions.sh` | 5.6.0 |
 | `compare-fake-clink-560.txt` | `compare_fake_clink.mjs` (clink vs `js/tests/support/fake-clink.js`) | 5.6.0 |
 
 Findings the clients rely on:
@@ -41,7 +42,14 @@ Findings the clients rely on:
   in turn (`compare-fake-clink-560.txt`: `(settings: menu-item settings)` updated to
   `(menu-item home)` also removes `(settings home)`, which became `(home home)`).
   Batch creates register the new names first, so `(S.1: S a) (S: sequence S)` works
-  in any order. The JS unit tests run against an emulator of these rules, and
+  in any order.
+- A missing reference is auto-created as the point `(r: r r)`, and a name defined
+  later in a batch is still such a point, so `(b: a a)` with `a` missing stores
+  `(b: b b)` (the point `a` renamed to `b`), `(a: b b) (b: c d)` leaves `a` a point,
+  and updating a link to `(m m)` with `m` missing merges it into the new point `m`
+  (`probe-points-560.txt`). The clients refuse these. `(q: r s) (p: q q)` and
+  two-cycles such as `(a: b x) (b: a x)` are stored as written, and deleting one
+  end removes the whole cycle. The JS unit tests run against an emulator of these rules, and
   `compare_fake_clink.mjs` checks the emulator against clink.
 - Names live next to the links file, in `<stem>.names.links`, with a `<db>.lock`
   file; removing a database means removing all three (`databaseFiles` in JS).
