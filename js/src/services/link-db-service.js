@@ -552,12 +552,17 @@ class LinkDBService {
   }
 
   /**
-   * Delete menu item
+   * Delete a menu item link `(name: menu-item name)`. Other links, such as the
+   * type markers (whose deletion would cascade to every instance), are left alone.
    * @param {string|number} linkId - Link name or address
-   * @returns {Promise<boolean>} - Success status
+   * @returns {Promise<boolean>} - false when linkId is not a menu item
    */
   async deleteMenuItem(linkId) {
-    return await this.deleteLink(linkId);
+    const existing = await this.readLink(linkId);
+    if (!existing || existing.source !== 'menu-item' || existing.target !== existing.id) {
+      return false;
+    }
+    return await this.deleteLink(existing.id);
   }
 
   /**

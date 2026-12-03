@@ -302,8 +302,15 @@ class MenuStorageService:
         return items
 
     def delete_menu_item(self, item_id: Reference) -> bool:
-        """Delete a menu item and everything below it. Cycles are followed once."""
+        """Delete a menu item and everything below it. Cycles are followed once.
+
+        Only menu items are deleted: for any other name (such as a type marker,
+        whose deletion would cascade to every instance) nothing is deleted and
+        False is returned.
+        """
         graph = read_menu_graph(self.link_db.read_all_links())
+        if item_id not in graph.items:
+            return False
 
         # Collect the item and its descendants with a worklist and a visited set
         to_delete: List[Reference] = []

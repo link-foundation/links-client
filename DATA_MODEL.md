@@ -78,7 +78,9 @@ followed once:
   its parents, but marks the repeat with `_ref: true` and does not expand it.
   Items that are only reachable through a cycle are listed at the top level.
 - `deleteMenuItem` / `delete_menu_item` removes the item and every item below
-  it, following each item once.
+  it, following each item once. It deletes nothing and returns false for a
+  name that is not a menu item, such as a type marker, because deleting a
+  marker would cascade to all of its instances.
 - `readAsNested` / `read_as_nested` returns the plain reference where a link
   would repeat one of its ancestors.
 - Converting a host value that contains itself (for example a Python list that

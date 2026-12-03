@@ -322,11 +322,18 @@ class MenuStorageService {
 
   /**
    * Delete a menu item and everything below it. Cycles are followed once.
+   *
+   * Only menu items are deleted: for any other name (such as a type marker,
+   * whose deletion would cascade to every instance) nothing is deleted.
+   *
    * @param {string} itemId - Item name
-   * @returns {Promise<boolean>} - Success
+   * @returns {Promise<boolean>} - false when itemId is not a menu item
    */
   async deleteMenuItem(itemId) {
     const graph = readMenuGraph(await this.linkDB.readAllLinks());
+    if (!graph.items.includes(itemId)) {
+      return false;
+    }
 
     // Collect the item and its descendants with a worklist and a visited set
     const toDelete = [];

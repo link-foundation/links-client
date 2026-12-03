@@ -506,8 +506,15 @@ class LinkDBService:
         return self.get_instances("menu-item")
 
     def delete_menu_item(self, link_id: Reference) -> bool:
-        """Delete a menu item link."""
-        return self.delete_link(link_id)
+        """Delete a menu item link ``(name: menu-item name)``.
+
+        Other links, such as the type markers (whose deletion would cascade to
+        every instance), are left alone and False is returned.
+        """
+        existing = self.read_link(link_id)
+        if existing is None or existing["source"] != "menu-item" or existing["target"] != existing["id"]:
+            return False
+        return self.delete_link(existing["id"])
 
     def remove_database(self) -> None:
         """Remove the database files (links, names and lock files)."""
