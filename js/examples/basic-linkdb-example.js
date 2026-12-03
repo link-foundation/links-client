@@ -1,79 +1,71 @@
 #!/usr/bin/env node
 /**
- * Simple example demonstrating basic LinkDB operations.
+ * Basic LinkDB operations with name-first references.
  *
  * This example shows how to:
- * - Create links between entities
- * - Read links from the database
- * - Update existing links
- * - Delete links
+ * - Load the type markers from types.lino into a database
+ * - Create named instances such as `(home: menu-item home)`
+ * - Create anonymous relations between names, including a self-loop
+ * - Read, update and delete links (deletes cascade in clink)
+ *
+ * Needs clink 5.x (dotnet tool install --global clink). The database lives in
+ * a temporary directory that is removed at the end.
  */
 
 import LinkDBService from '../src/services/link-db-service.js';
+import { formatLink } from '../src/references.js';
+import fs from 'fs';
+import os from 'os';
 import path from 'path';
-import { fileURLToPath } from 'url';
-import fs from 'fs/promises';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const show = links => links.map(formatLink).join(' ');
 
 async function main() {
-  // Create a LinkDB service with a temporary database
-  const dbPath = path.join(__dirname, 'example.links');
-  const linkdb = new LinkDBService(dbPath);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'links-client-example-'));
+  const linkdb = new LinkDBService(path.join(dir, 'example.links'));
 
   console.log('=== Basic LinkDB Example ===\n');
 
   try {
-    // Create a link between two entities
-    console.log('1. Creating a link between entity 100 and entity 200...');
-    const link = await linkdb.createLink(100, 200);
-    console.log(`   Created link:`, link);
-    console.log();
+    // Type markers come from types.lino: (type: type type), (menu-item: type menu-item), ...
+    console.log('1. Loading the type markers...');
+    const markers = await linkdb.ensureTypes();
+    console.log(`   ${show(markers)}\n`);
 
-    // Create another link
-    console.log('2. Creating another link between entity 300 and entity 400...');
-    const link2 = await linkdb.createLink(300, 400);
-    console.log(`   Created link:`, link2);
-    console.log();
+    // Instances of a marker are named links (name: type name)
+    console.log('2. Creating two menu items...');
+    const home = await linkdb.createInstance('menu-item', 'home');
+    const about = await linkdb.createInstance('menu-item', 'about');
+    console.log(`   ${show([home, about])}\n`);
 
-    // Read all links
-    console.log('3. Reading all links from the database...');
-    const allLinks = await linkdb.readAllLinks();
-    console.log(`   Found ${allLinks.length} links:`);
-    allLinks.forEach(link => {
-      console.log(`   - Link ${link.id}: ${link.source} -> ${link.target}`);
-    });
-    console.log();
+    // Anonymous links get an address from clink; their references stay names
+    console.log('3. Placing about under home, and home under itself (a self-loop is legal data)...');
+    const placement = await linkdb.createLink('about', 'home');
+    const loop = await linkdb.createLink('home', 'home');
+    console.log(`   ${show([placement, loop])}\n`);
 
-    // Update a link
-    console.log('4. Updating the first link to point to entity 500...');
-    const updatedLink = await linkdb.updateLink(link.id, 100, 500);
-    console.log(`   Updated link:`, updatedLink);
-    console.log();
+    console.log('4. Finding the links that point at home...');
+    console.log(`   ${show(await linkdb.findLinks({ target: 'home' }))}\n`);
 
-    // Delete a link
-    console.log('5. Deleting the second link...');
-    await linkdb.deleteLink(link2.id);
-    console.log('   Link deleted');
-    console.log();
+    console.log(`5. Turning link ${placement.id} around...`);
+    const updated = await linkdb.updateLink(placement.id, 'home', 'about');
+    console.log(`   ${formatLink(updated)}\n`);
 
-    // Verify final state
-    console.log('6. Final state of the database:');
-    const finalLinks = await linkdb.readAllLinks();
-    console.log(`   Total links: ${finalLinks.length}`);
-    finalLinks.forEach(link => {
-      console.log(`   - Link ${link.id}: ${link.source} -> ${link.target}`);
+    // clink would silently rename that link, so the client refuses the request
+    console.log('6. Trying to give the pair (type menu-item) a second name...');
+    await linkdb.createNamedLink('menu-item-2', 'type', 'menu-item').catch(error => {
+      console.log(`   Refused: ${error.message}\n`);
     });
 
-    // Cleanup
-    console.log('\nCleaning up example database...');
-    await fs.unlink(dbPath).catch(() => {});
-    console.log('Done!');
-
+    // Deleting a link deletes every link that refers to it
+    console.log('7. Deleting home...');
+    await linkdb.deleteLink('home');
+    console.log(`   Left: ${show(await linkdb.readAllLinks())}`);
   } catch (error) {
     console.error('Error:', error.message);
-    process.exit(1);
+    process.exitCode = 1;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 
