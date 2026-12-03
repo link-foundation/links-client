@@ -121,6 +121,8 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # Every clink query starts a .NET process; the clink runs take minutes
+    timeout-minutes: 30
     needs: [changelog]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changelog.result == 'success' || needs.changelog.result == 'skipped')
     strategy:
@@ -144,13 +146,42 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-test-
 
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Install clink
+        # clink 5.x keeps names with digits intact (2.x rewrote them) and
+        # targets .NET 10. Keep in sync with the JavaScript and Python jobs.
+        run: dotnet tool install --global clink --version 5.6.0
+
+      - name: Verify clink installation
+        run: clink --version
+
       - name: Run tests
         working-directory: ./rust
+        env:
+          # Run the integration tests on clink as well as on the emulator, and
+          # fail instead of skipping when clink is missing or too old
+          LINKS_CLIENT_REQUIRE_CLINK: '1'
         run: cargo test --all-features --verbose
 
       - name: Run doc tests
         working-directory: ./rust
         run: cargo test --doc --verbose
+
+      - name: Run examples
+        working-directory: ./rust
+        shell: bash
+        env:
+          LINKS_CLIENT_REQUIRE_CLINK: '1'
+        run: |
+          for example in basic_linkdb ilinks_api recursive_links menu_storage auth_storage; do
+            echo "::group::cargo run --example $example"
+            cargo run --example "$example"
+            echo "::endgroup::"
+          done
 
   # === BUILD ===
   build:
