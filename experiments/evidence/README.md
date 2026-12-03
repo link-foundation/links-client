@@ -1,0 +1,29 @@
+# clink probe evidence
+
+Outputs of the probe scripts in `experiments/`, captured locally while working on
+issue #28. Each file starts with the `clink --version` line it was produced with.
+
+| File | Script | clink |
+| --- | --- | --- |
+| `probe-222.txt`, `probe-260.txt`, `probe-560.txt` | `probe_clink_named_links.sh` | 2.2.2, 2.6.0, 5.6.0 |
+| `probe-zero-222.txt`, `probe-zero-560.txt` | `probe_clink_zero_and_cycles.sh` | 2.2.2, 5.6.0 |
+| `probe-refs-560.txt` | `probe_clink_reference_forms.sh` | 5.6.0 |
+| `probe-missing-560.txt` | `probe_clink_missing_name.sh` | 5.6.0 |
+
+Findings the clients rely on:
+
+- `0` is never a wildcard: as a source it is "non-existent link '0'", as an index it
+  matches nothing, and it cannot be created (`probe-zero-560.txt`). The clients treat
+  `0` as NULL ("no link").
+- Self-loops `(loop: loop loop)` and two-cycles `(a: b a) (b: a b)` are accepted
+  (`probe-zero-560.txt`), so traversals must stop on revisits.
+- clink 2.2.2 rewrites names that contain digits (`token_1` is printed back as
+  `token_type`, `probe-222.txt`); 5.6.0 keeps them (`probe-560.txt`). CI pins 5.6.0.
+- A name that does not exist, used in the index position of a restriction, matches
+  every link (`probe-missing-560.txt`), so reads are filtered by id and updates and
+  deletes check that the link exists first.
+- Names starting with `$` are stored but printed unquoted and read back as variables
+  (`probe-refs-560.txt`), so the clients reject them.
+- Large addresses such as `999999999` exhaust memory in 5.6.0 (`probe-refs-560.txt`);
+  the probes run with `DOTNET_GCHeapHardLimit` and `timeout`, and the clients no
+  longer derive addresses from hashes.

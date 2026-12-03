@@ -1,0 +1,119 @@
+clink 2.6.0+b206b698d07421e756602fd28158b421860be177
+## 1. self-referential type seed and a type marker (strict-mode friendly)
+$ clink () ((type: type type))
+    (type: type type)
+    [exit 0]
+$ clink () ((menu-item: type menu-item))
+    (type: type type)
+    (menu-item: type menu-item)
+    [exit 0]
+## 2. create the same named link twice
+$ clink () ((menu-item: type menu-item))
+    (type: type type)
+    (menu-item: type menu-item)
+    [exit 0]
+## 3. instance + anonymous relation between names
+$ clink () ((user_1: user_1 user_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    [exit 0]
+$ clink () ((token_1: type token_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_1: type token_1)
+    [exit 0]
+$ clink () ((token_1 user_1))
+    () ((5: token_1 user_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_1: type token_1)
+    (5: token_1 user_1)
+    [exit 0]
+## 4. read by name with variables
+$ clink (((token_1: $s $t)) ((token_1: $s $t)))
+    ((token_1: type token_1)) ((token_1: type token_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_1: type token_1)
+    (5: token_1 user_1)
+    [exit 0]
+## 5. update by name
+$ clink (((token_1: $s $t)) ((token_1: menu-item token_1)))
+    ((token_1: type token_1)) ((token_1: menu-item token_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_1: menu-item token_1)
+    (5: token_1 user_1)
+    [exit 0]
+## 6. delete a named link that other links still reference
+$ clink (((user_1: $s $t)) ())
+    ((3: 3 3)) ()
+    ((5: token_1 3)) ()
+    (type: type type)
+    (menu-item: type menu-item)
+    (token_1: menu-item token_1)
+    [exit 0]
+## 7. quoted names (spaces, Cyrillic, numeric-looking, dots)
+$ clink () (('Главное меню': type 'Главное меню'))
+    (type: type type)
+    (menu-item: type menu-item)
+    ('Главное меню': type 'Главное меню')
+    (token_1: menu-item token_1)
+    [exit 0]
+$ clink () (('1': '1' '1'))
+    ((type: type type)) ((type: type type))
+    (type: type type)
+    (menu-item: type menu-item)
+    ('Главное меню': type 'Главное меню')
+    (token_1: menu-item token_1)
+    [exit 0]
+$ clink () ((menu-item.abc: menu-item menu-item.abc))
+    (type: type type)
+    (menu-item: type menu-item)
+    ('Главное меню': type 'Главное меню')
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    [exit 0]
+## 8. zero as a reference
+$ clink () ((type 0))
+    Unhandled exception: System.InvalidOperationException: Invalid reference to non-existent link '0' in substitution pattern. Link '0' does not exist and will not be created by this operation. Use --auto-create-missing-references to create missing references as point links.
+       at Foundation.Data.Doublets.Cli.AdvancedMixedQueryProcessor.ValidateLinksExistOrWillBeCreated(INamedTypesLinks`1 links, IList`1 restrictionPatterns, IList`1 substitutionPatterns, Options options) in /home/runner/work/link-cli/link-cli/csharp/Foundation.Data.Doublets.Cli.Library/AdvancedMixedQueryProcessor.References.cs:line 35
+       at Foundation.Data.Doublets.Cli.AdvancedMixedQueryProcessor.ProcessQuery(INamedTypesLinks`1 links, Options options) in /home/runner/work/link-cli/link-cli/csharp/Foundation.Data.Doublets.Cli.Library/AdvancedMixedQueryProcessor.cs:line 85
+       at Program.<>c__DisplayClass0_1.<<Main>$>g__RunQueryPipeline|24() in /home/runner/work/link-cli/link-cli/csharp/Foundation.Data.Doublets.Cli/Program.cs:line 576
+       at Program.<>c__DisplayClass0_1.<<Main>$>g__RunCli|22() in /home/runner/work/link-cli/link-cli/csharp/Foundation.Data.Doublets.Cli/Program.cs:line 487
+       at Program.<>c__DisplayClass0_0.<<Main>$>b__0(ParseResult parseResult) in /home/runner/work/link-cli/link-cli/csharp/Foundation.Data.Doublets.Cli/Program.cs:line 362
+       at System.CommandLine.Invocation.AnonymousSynchronousCommandLineAction.Invoke(ParseResult parseResult)
+       at System.CommandLine.Invocation.InvocationPipeline.Invoke(ParseResult parseResult)
+    [exit 1]
+## 9. self-loop and two-cycle by address
+$ clink () ((a: b a) (b: a b))
+    (type: type type)
+    (menu-item: type menu-item)
+    ('Главное меню': type 'Главное меню')
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    (a: b a)
+    (b: a b)
+    [exit 0]
+## 10. read everything
+$ clink ((($i: $s $t)) (($i: $s $t)))
+    ((type: type type)) ((type: type type))
+    ((menu-item: type menu-item)) ((menu-item: type menu-item))
+    (('Главное меню': type 'Главное меню')) (('Главное меню': type 'Главное меню'))
+    ((token_1: menu-item token_1)) ((token_1: menu-item token_1))
+    ((menu-item.abc: menu-item menu-item.abc)) ((menu-item.abc: menu-item menu-item.abc))
+    ((a: b a)) ((a: b a))
+    ((b: a b)) ((b: a b))
+    (type: type type)
+    (menu-item: type menu-item)
+    ('Главное меню': type 'Главное меню')
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    (a: b a)
+    (b: a b)
+    [exit 0]

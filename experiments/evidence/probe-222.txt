@@ -1,0 +1,121 @@
+clink 2.2.2+53e50e582c0dfc95a7783fc364202a54eb468cf3
+## 1. self-referential type seed and a type marker (strict-mode friendly)
+$ clink () ((type: type type))
+    (type: type type)
+    [exit 0]
+$ clink () ((menu-item: type menu-item))
+    (type: type type)
+    (menu-item: type menu-item)
+    [exit 0]
+## 2. create the same named link twice
+$ clink () ((menu-item: type menu-item))
+    (type: type type)
+    (menu-item: type menu-item)
+    [exit 0]
+## 3. instance + anonymous relation between names
+$ clink () ((user_1: user_1 user_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    [exit 0]
+$ clink () ((token_1: type token_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_type: type token_type)
+    [exit 0]
+$ clink () ((token_1 user_1))
+    () ((5: token_1 user_1))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_type: type token_type)
+    (5: token_1 user_1)
+    [exit 0]
+## 4. read by name with variables
+$ clink (((token_1: $s $t)) ((token_1: $s $t)))
+    ((token_type: type token_type)) ((token_type: type token_type))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_type: type token_type)
+    (5: token_1 user_1)
+    [exit 0]
+## 5. update by name
+$ clink (((token_1: $s $t)) ((token_1: menu-item token_1)))
+    ((token_type: type token_type)) ((token_type: menu-item token_type))
+    (type: type type)
+    (menu-item: type menu-item)
+    (user_1: user_1 user_1)
+    (token_1: menu-item token_1)
+    (5: token_1 user_1)
+    [exit 0]
+## 6. delete a named link that other links still reference
+$ clink (((user_1: $s $t)) ())
+    ((3: 3 3)) ()
+    ((5: token_1 3)) ()
+    (type: type type)
+    (menu-item: type menu-item)
+    (token_1: menu-item token_1)
+    [exit 0]
+## 7. quoted names (spaces, Cyrillic, numeric-looking, dots)
+$ clink () (('Главное меню': type 'Главное меню'))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    [exit 0]
+$ clink () (('1': '1' '1'))
+    ((type: type type)) ((type: type type))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    [exit 0]
+$ clink () ((menu-item.abc: menu-item menu-item.abc))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    [exit 0]
+## 8. zero as a reference
+$ clink () ((type 0))
+    () ((6: type 0))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    (6: type 0)
+    [exit 0]
+## 9. self-loop and two-cycle by address
+$ clink () ((a: b a) (b: a b))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    (6: type 0)
+    (a: b a)
+    (b: a b)
+    [exit 0]
+## 10. read everything
+$ clink ((($i: $s $t)) (($i: $s $t)))
+    ((type: type type)) ((type: type type))
+    ((menu-item: type menu-item)) ((menu-item: type menu-item))
+    ((Главное меню: type Главное меню)) ((Главное меню: type Главное меню))
+    ((token_1: menu-item token_1)) ((token_1: menu-item token_1))
+    ((menu-item.abc: menu-item menu-item.abc)) ((menu-item.abc: menu-item menu-item.abc))
+    ((6: type 0)) ((6: type 0))
+    ((a: b a)) ((a: b a))
+    ((b: a b)) ((b: a b))
+    (type: type type)
+    (menu-item: type menu-item)
+    (Главное меню: type Главное меню)
+    (token_1: menu-item token_1)
+    (menu-item.abc: menu-item menu-item.abc)
+    (6: type 0)
+    (a: b a)
+    (b: a b)
+    [exit 0]
