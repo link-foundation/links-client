@@ -74,13 +74,15 @@ class AuthStorageService {
   }
 
   /**
-   * Generate a unique ID from content, used as the link name
+   * Generate a unique ID, used as the link name. Random bytes keep two equal
+   * requests in the same millisecond apart: creating a named link that already
+   * exists is a no-op, so they would share one entity otherwise.
    * @param {object} content - Content object
    * @param {string} prefix - ID prefix (e.g., 'user', 'token', 'pwd')
    * @returns {string} - Unique ID
    */
   generateId(content, prefix = '') {
-    const contentStr = JSON.stringify(content) + Date.now();
+    const contentStr = JSON.stringify(content) + Date.now() + crypto.randomBytes(8).toString('hex');
     const hash = crypto.createHash('sha256').update(contentStr).digest('hex');
     const numericId = parseInt(hash.substring(0, 12), 16);
     return prefix ? `${prefix}_${numericId}` : numericId.toString();
@@ -195,6 +197,7 @@ class AuthStorageService {
       logger.info({ userId }, 'User created in link database');
     } catch (error) {
       logger.error({ userId, error: error.message }, 'Failed to create user link');
+      await this._removeFile(this.usersDir, userId, 'userId');
       throw error;
     }
 
