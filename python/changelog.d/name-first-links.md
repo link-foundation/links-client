@@ -20,6 +20,7 @@
 - `MenuStorageService.delete_menu_item` and `LinkDBService.delete_menu_item` delete only menu items and return False for other names; deleting a type marker would have cascaded to all of its instances.
 - `AuthStorageService.delete_user`, `delete_token` and `delete_password` delete only users, tokens and passwords and return False for other names, such as the type markers.
 - The name `*` is always quoted: clink reads an unquoted `*` as "any link", so updating or deleting the link named `*` would have changed every link.
+- Menu items whose stored data is empty, such as a group that only has children, are no longer dropped from `get_menu_structure` and `get_all_menu_items`.
 
 ### Removed
 
