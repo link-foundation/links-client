@@ -249,8 +249,10 @@ class RecursiveLinks {
    * Expand a reference into nested arrays: a sequence becomes the array of its
    * elements, a doublet `[source, target]`, and a point (a link whose source
    * and target are itself, such as `(1: 1 1)`) or an unknown reference stays a
-   * reference. The walk uses an explicit stack; a reference that is already
-   * being expanded (a cycle) is returned as the reference itself.
+   * reference. Each link is expanded once: a reference that occurs inside its
+   * own expansion (a cycle) is returned as the reference itself, and any other
+   * repeat reuses the value expanded first, so shared structure is read in
+   * linear time. The walk uses an explicit stack.
    *
    * @param {string|number} reference - Name or address
    * @returns {Promise<Array|string|number>} - Nested structure
@@ -272,20 +274,27 @@ class RecursiveLinks {
       return [link.source, link.target];
     };
 
-    // Iterative depth-first expansion; `onPath` holds the references being expanded
+    // Iterative depth-first expansion; `onPath` holds the references being
+    // expanded and `expanded` the value of each reference expanded so far
     const root = { reference, children: childrenOf(reference), result: [], next: 0 };
     if (root.children === null) return reference;
     const stack = [root];
     const onPath = new Set([reference]);
+    const expanded = new Map();
     while (stack.length > 0) {
       const frame = stack[stack.length - 1];
       if (frame.next === frame.children.length) {
         stack.pop();
         onPath.delete(frame.reference);
+        expanded.set(frame.reference, frame.result);
         if (stack.length > 0) stack[stack.length - 1].result.push(frame.result);
         continue;
       }
       const child = frame.children[frame.next++];
+      if (expanded.has(child)) {
+        frame.result.push(expanded.get(child));
+        continue;
+      }
       const grandChildren = onPath.has(child) ? null : childrenOf(child);
       if (grandChildren === null) {
         frame.result.push(child);

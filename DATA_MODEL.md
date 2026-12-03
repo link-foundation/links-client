@@ -99,8 +99,10 @@ followed once:
   `deleteUser` / `delete_user`, `deleteToken` / `delete_token` and
   `deletePassword` / `delete_password` delete only users, tokens and passwords
   and return false for any other name.
-- `readAsNested` / `read_as_nested` returns the plain reference where a link
-  would repeat one of its ancestors.
+- `readAsNested` / `read_as_nested` expands each link once. A link that occurs
+  inside its own expansion is returned as the plain reference, and any other
+  repeat is the same value as its first expansion, so
+  `(n1: a b) (n2: n1 n1) … (n40: n39 n39)` is read in 40 steps, not 2^39.
 - Converting a host value that contains itself (for example a Python list that
   contains itself) to links is refused with an error.
 
