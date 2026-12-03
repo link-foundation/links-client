@@ -6,6 +6,7 @@
 - `AuthStorageService` stores users, tokens and passwords as named links with `(token user)` and `(password user)` ownership links, and their data in JSON files, like the other clients.
 - `RecursiveLinks` reads and writes `Nested` values (references, lists and named entries) instead of the `LinkNode { link, children }` tree; `Nested::List` holds a shared `Arc<[Nested]>`.
 - `LinkConstants::any()` is the variable `$any` and `LinkConstants::null()` is the address 0, which clink treats as no link. `ILinks::update` refuses renames, and `ILinks::new` no longer returns a `Result`.
+- `RecursiveLinks::to_links_notation` returns a `Result` and refuses empty names and names starting with `$`, which clink would read as variables.
 - `MenuStorageService::new` and `AuthStorageService::new` return a `Result`, because the types file must define their markers; `AuthStorageService::new` takes the data directory, which holds `auth.links` and the data files.
 - Requires clink 5.x (CI uses 5.6.0 on .NET 10) and Rust 1.87 or later; depends on `links-notation`, `serde_json` and `sha2` instead of `regex-lite`.
 

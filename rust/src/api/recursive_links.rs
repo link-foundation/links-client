@@ -24,7 +24,6 @@
 //! call stack with the depth of the data.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -702,8 +701,15 @@ impl RecursiveLinks {
     /// - `{ "1": [1, { "2": [5, 6] }, 3, 4] }` gives `(('1': 1 ('2': 5 6) 3 4))`.
     ///
     /// Addresses are written as numbers and names as names; names made of
-    /// digits are quoted so that they are not read back as addresses.
-    pub fn to_links_notation(input: &Nested) -> String {
+    /// digits are quoted so that they are not read back as addresses. Empty
+    /// names and names starting with `$` (which clink reads as variables) are
+    /// refused with [`RecursiveLinksError::InvalidInput`].
+    pub fn to_links_notation(input: &Nested) -> Result<String, RecursiveLinksError> {
+        let query = |reference: &Reference| {
+            reference
+                .to_query()
+                .map_err(|error| RecursiveLinksError::InvalidInput(error.0))
+        };
         let mut out = String::new();
         let mut pieces = match input {
             Nested::Object(entries) => {
@@ -715,13 +721,12 @@ impl RecursiveLinks {
         while let Some(piece) = pieces.pop() {
             match piece {
                 Piece::Text(text) => out.push_str(text),
-                Piece::Ref(reference) => {
-                    let _ = write!(out, "{reference}");
-                }
+                Piece::Ref(reference) => out.push_str(&query(reference)?),
                 Piece::Items(name, items) => {
                     out.push('(');
                     if let Some(name) = name {
-                        let _ = write!(out, "{}: ", Reference::name(name));
+                        out.push_str(&query(&Reference::name(name))?);
+                        out.push_str(": ");
                     }
                     pieces.push(Piece::Text(")"));
                     push_joined(&mut pieces, items.iter().map(Piece::of).collect());
@@ -735,7 +740,7 @@ impl RecursiveLinks {
                 ),
             }
         }
-        out
+        Ok(out)
     }
 
     /// Parse links notation with the links-notation parser:
@@ -840,7 +845,7 @@ mod tests {
     }
 
     fn notation(input: &Nested) -> String {
-        RecursiveLinks::to_links_notation(input)
+        RecursiveLinks::to_links_notation(input).unwrap()
     }
 
     fn parse(text: &str) -> Vec<Nested> {
@@ -883,6 +888,24 @@ mod tests {
             "((colors: red green))"
         );
         assert_eq!(notation(&r("x")), "x");
+    }
+
+    #[test]
+    fn refuses_names_that_clink_reads_as_variables_or_cannot_store() {
+        // Like formatReference in JavaScript: clink would read `$x` back as a
+        // variable, and an empty name is no reference at all
+        for input in [
+            Nested::list([r("$x"), r(5_u64)]),
+            Nested::named("$x", ["a", "b"]),
+            Nested::Object(vec![entry("$x", vec![r("a")])]),
+            Nested::list([r(""), r("a")]),
+        ] {
+            let error = RecursiveLinks::to_links_notation(&input).unwrap_err();
+            assert!(
+                matches!(error, RecursiveLinksError::InvalidInput(_)),
+                "{error}"
+            );
+        }
     }
 
     #[test]

@@ -264,7 +264,8 @@ fn stores_doublets_and_reads_them_back_as_pairs() {
         let text = RecursiveLinks::to_links_notation(&Nested::list([
             names(&["42", "a b"]),
             Nested::list([r(7_u64), r("Главное")]),
-        ]));
+        ]))
+        .unwrap();
         assert_eq!(text, "(('42' 'a b') (7 Главное))");
     });
 }

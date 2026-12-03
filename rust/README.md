@@ -139,7 +139,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // ping -> ((ping blue) red): the inner ping is a reference
     let ping = recursive.read_as_nested("ping").await?;
     assert_eq!(ping, Nested::list([Nested::list(["ping", "blue"]), "red".into()]));
-    assert_eq!(RecursiveLinks::to_links_notation(&ping), "((ping blue) red)");
+    assert_eq!(RecursiveLinks::to_links_notation(&ping)?, "((ping blue) red)");
     Ok(())
 }
 ```

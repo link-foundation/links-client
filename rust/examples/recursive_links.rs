@@ -53,7 +53,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         ("pair".to_string(), vec!["red".into(), "blue".into()]),
     ];
     let nested = Nested::Object(entries.clone());
-    let notation = RecursiveLinks::to_links_notation(&nested);
+    let notation = RecursiveLinks::to_links_notation(&nested)?;
     println!("{} -> {notation}", to_json(&nested));
     let parsed = RecursiveLinks::parse_links_notation(&notation)?;
     println!("{notation} -> {}", list_to_json(&parsed));
@@ -100,7 +100,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let nested = recursive.read_as_nested(reference).await?;
         println!(
             "{reference} -> {} = {}",
-            RecursiveLinks::to_links_notation(&nested),
+            RecursiveLinks::to_links_notation(&nested)?,
             to_json(&nested)
         );
     }
