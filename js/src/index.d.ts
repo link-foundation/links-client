@@ -73,6 +73,8 @@ export class LinkDBService {
   createLinks(links: readonly LinkSpec[], options?: { existing?: readonly Link[] }): Promise<Array<Link | null>>;
   readAllLinks(): Promise<Link[]>;
   readLink(id: Reference): Promise<Link | null>;
+  /** Map addresses of named links to their names; rejects addresses that do not exist. */
+  resolveAddresses(references: readonly Reference[], existing?: readonly Link[] | null): Promise<Map<number, Reference>>;
   findLinks(restriction?: Partial<Link>): Promise<Link[]>;
   updateLink(id: Reference, newSource: Reference, newTarget: Reference): Promise<Link | null>;
   deleteLink(id: Reference): Promise<boolean>;

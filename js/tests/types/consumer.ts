@@ -20,6 +20,7 @@ const created: Promise<Link> = db.createLink('home', 'settings');
 const named: Promise<Link> = db.createNamedLink('home', MENU_ITEM_TYPE, 'home');
 const found: Promise<Link | null> = db.readLink('home');
 const byAddress: Promise<Link | null> = db.readLink(7);
+const aliases: Promise<Map<number, Reference>> = db.resolveAddresses([7, 'home']);
 const markers: Link[] = loadTypes();
 const quoted: string = formatReference('2');
 
@@ -42,4 +43,4 @@ const notation: string = recursive.toLinksNotation({ colors: ['red', 'green', 'b
 const sequence: Promise<string> = recursive.createSequence(['red', 'green', 'blue'], 'colors');
 const nested: Promise<NestedReadValue> = recursive.readAsNested('colors');
 
-void [created, named, found, byAddress, markers, quoted, menuIds, userId, count, none, id, variable, notation, sequence, nested];
+void [created, named, found, byAddress, aliases, markers, quoted, menuIds, userId, count, none, id, variable, notation, sequence, nested];

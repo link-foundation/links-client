@@ -194,8 +194,20 @@ class RecursiveLinks {
     this.db.requireTypes([SEQUENCE_TYPE]);
     await this.db.ensureTypes();
 
+    const stored = await this.db.readAllLinks();
+    // Addresses of named links are printed as names; missing addresses are refused
+    const aliases = await this.db.resolveAddresses(elements, stored);
+    const resolved = elements.map(element => aliases.get(element) ?? element);
+    const current = await this.readSequence(sequence, stored);
+    if (current !== null) {
+      if (current.length === resolved.length && current.every((element, index) => element === resolved[index])) {
+        return sequence;
+      }
+      throw new Error(`Sequence ${formatReference(sequence)} already holds (${current.map(formatReference).join(' ')})`);
+    }
+
     const links = [{ id: sequence, source: SEQUENCE_TYPE, target: sequence }];
-    elements.forEach((element, index) => {
+    resolved.forEach((element, index) => {
       links.push({
         id: sequenceElementName(sequence, index + 1),
         source: index === 0 ? sequence : sequenceElementName(sequence, index),
@@ -204,7 +216,7 @@ class RecursiveLinks {
     });
 
     // createLinks refuses names that are used by other links
-    await this.db.createLinks(links);
+    await this.db.createLinks(links, { existing: stored });
     return sequence;
   }
 

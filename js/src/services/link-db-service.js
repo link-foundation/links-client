@@ -236,7 +236,7 @@ class LinkDBService {
     checkReference(source, 'source');
     checkReference(target, 'target');
     // An address that belongs to a named link is printed as that name.
-    const aliases = await this._resolveAddresses([source, target]);
+    const aliases = await this.resolveAddresses([source, target]);
     const from = aliases.get(source) ?? source;
     const to = aliases.get(target) ?? target;
     const query = `() ((${formatReference(from)} ${formatReference(to)}))`;
@@ -265,12 +265,11 @@ class LinkDBService {
    * `(5: 5 5)`, or give the new link that address (`() ((1 2))` with 2
    * missing stores `(2: 1 2)`). Links that do not exist yet are referred to by
    * name.
-   * @private
    * @param {Array<string|number>} references - References to resolve
    * @param {Array<object>|null} [existing] - Stored links, to skip known addresses
    * @returns {Promise<Map<number, string|number>>} - Address to printed reference
    */
-  async _resolveAddresses(references, existing = null) {
+  async resolveAddresses(references, existing = null) {
     const known = new Set((existing ?? []).map(link => link.id));
     const aliases = new Map();
     for (const reference of new Set(references)) {
@@ -296,7 +295,7 @@ class LinkDBService {
    *   and the named links that already exist
    */
   async _prepareLinks(links, existing) {
-    const aliases = await this._resolveAddresses(
+    const aliases = await this.resolveAddresses(
       links.flatMap(link => [link.source, link.target]), existing
     );
     const resolve = reference => aliases.get(reference) ?? reference;
@@ -434,7 +433,7 @@ class LinkDBService {
     if (!existing) {
       return null;
     }
-    const aliases = await this._resolveAddresses([newSource, newTarget]);
+    const aliases = await this.resolveAddresses([newSource, newTarget]);
     const source = aliases.get(newSource) ?? newSource;
     const target = aliases.get(newTarget) ?? newTarget;
     const substitution = `${formatReference(source)} ${formatReference(target)}`;
