@@ -24,6 +24,7 @@
 - Menu reads and deletes, and the walks in `RecursiveLinks`, terminate on self-loops and cycles: traversals use work lists with visited sets instead of recursion, and repeated menu items are marked `is_ref` (`_ref: true`). `read_as_nested` expands each link once, so shared structure such as `(n2: n1 n1)` repeated 40 levels deep is read in linear time.
 - `delete_menu_item` deletes only menu items, and `delete_user`, `delete_token` and `delete_password` only users, tokens and passwords; they return false for other names, such as the type markers, whose deletion would have cascaded to all of their instances.
 - The name `*` is always quoted: clink reads an unquoted `*` as "any link", so updating or deleting the link named `*` would have changed every link.
+- `AuthStorageService` returns the original write error when removing the links of a half-created entity fails too; the cleanup failure is logged.
 
 ### Removed
 

@@ -305,7 +305,10 @@ impl AuthStorageService {
         let reference = Reference::from(&id);
         if let Err(error) = data_files::save_json(&self.dir(kind), &reference, &stored).await {
             warn!(id, %error, "Failed to write entity data, removing its links");
-            self.delete_entity(&reference).await?;
+            // Report the write error even when the cleanup fails as well
+            if let Err(cleanup) = self.delete_entity(&reference).await {
+                warn!(id, error = %cleanup, "Failed to remove the links of the entity");
+            }
             return Err(error.into());
         }
         info!(
