@@ -50,8 +50,8 @@ same way, for example `(home: menu-item home)`.
 
 The services load the file into the database before they write (`ensureTypes`
 / `ensure_types`; loading is idempotent) and look markers up by name. Pass
-another file with the `typesPath` (JS) or `types_path` (Python, Rust) option
-to rename or add markers. A file whose entries are not `name: source target`
+another file with the `typesPath` option (JS), the `types_path` option
+(Python) or `LinkDBService::with_types_file` (Rust) to rename or add markers. A file whose entries are not `name: source target`
 doublets, or that lacks a marker a service needs, is rejected with an error.
 
 ## What the services store

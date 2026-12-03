@@ -7,7 +7,8 @@
 # example `home: menu-item home` or `user_42: user user_42`.
 #
 # Each entry must be a doublet `name: source target`. Edit this file (or pass
-# another file with the `typesPath` / `types_path` option) to rename or add
+# another file with the `typesPath` option in JavaScript, `types_path` in
+# Python or `LinkDBService::with_types_file` in Rust) to rename or add
 # markers; the services look the markers up by name and never by number.
 
 type: type type
