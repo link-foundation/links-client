@@ -12,6 +12,9 @@ import { Parser, escapeReference } from 'links-notation';
 
 const DIGITS = /^\d+$/;
 
+/** clink reads an unquoted `*` as "any link" (address 4294967292), never as a name. */
+const ANY_TOKEN = '*';
+
 /**
  * Check whether a value is a link address (a non-negative safe integer).
  * @param {unknown} value - Value to check
@@ -35,6 +38,8 @@ export function isReference(value) {
  *
  * Names are quoted when links-notation needs it. Names made only of digits are
  * always quoted, so `'1'` stays the name "1" and is never read as address 1.
+ * The name `*` is always quoted too: unquoted, clink reads it as "any link", so
+ * deleting `*` would delete the first link in the database.
  * Names starting with `$` are rejected because clink prints them unquoted and
  * would read them back as variables.
  *
@@ -51,7 +56,7 @@ export function formatReference(reference) {
   if (reference.startsWith('$')) {
     throw new TypeError(`Link names must not start with "$" (clink reads them as variables): ${reference}`);
   }
-  if (DIGITS.test(reference)) {
+  if (DIGITS.test(reference) || reference === ANY_TOKEN) {
     return `'${reference}'`;
   }
   return escapeReference(reference);

@@ -37,6 +37,11 @@ class TestReferences:
         assert format_reference("Главное") == "Главное"
         assert format_reference("it's") == '"it\'s"'
 
+    def test_the_name_star_is_quoted_so_clink_never_reads_it_as_any_link(self):
+        assert format_reference("*") == "'*'"
+        assert format_reference("a*") == "a*"
+        assert parse_links(f"({format_reference('*')}: user {format_reference('*')})")[0]["id"] == "*"
+
     def test_names_clink_would_read_as_variables_are_rejected(self):
         with pytest.raises(TypeError, match=r'must not start with "\$"'):
             format_reference("$any")

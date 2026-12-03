@@ -14,6 +14,9 @@ Reference = Union[str, int]
 Link = Dict[str, Reference]
 Change = Dict[str, Optional[Link]]
 
+# clink reads an unquoted ``*`` as "any link" (address 4294967292), never as a name.
+_ANY_TOKEN = "*"
+
 __all__ = [
     "Reference",
     "is_address",
@@ -44,8 +47,10 @@ def format_reference(reference: Reference) -> str:
 
     Names are quoted when links-notation needs it. Names made only of digits
     are always quoted, so ``'1'`` stays the name "1" and is never read as
-    address 1. Names starting with ``$`` are rejected because clink prints them
-    unquoted and would read them back as variables.
+    address 1. The name ``*`` is always quoted too: unquoted, clink reads it as
+    "any link", so deleting ``*`` would delete the first link in the database.
+    Names starting with ``$`` are rejected because clink prints them unquoted
+    and would read them back as variables.
     """
     if is_address(reference):
         return str(reference)
@@ -55,7 +60,7 @@ def format_reference(reference: Reference) -> str:
         raise TypeError(
             f'Link names must not start with "$" (clink reads them as variables): {reference}'
         )
-    if reference.isascii() and reference.isdigit():
+    if (reference.isascii() and reference.isdigit()) or reference == _ANY_TOKEN:
         return f"'{reference}'"
     return quote_reference(reference)
 

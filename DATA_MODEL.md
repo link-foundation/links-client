@@ -19,6 +19,9 @@ Names are how the clients identify data. Addresses are used only for links
 that have no name, such as the relation `(about home)`. The name `"1"` and the
 address `1` are different references: clink prints a name made only of digits
 in quotes (`'1'`), and the clients keep the two apart in every language.
+The clients also quote the name `*`, because clink reads an unquoted `*` as
+"any link": a delete of the link named `*` would otherwise delete every link
+(`experiments/evidence/probe-star-560.txt`).
 
 clink output is parsed with [links-notation](https://github.com/link-foundation/links-notation),
 so names with digits, spaces, punctuation or non-Latin letters read back

@@ -249,7 +249,7 @@ for (const backend of backends) {
     });
 
     test('round-trips names with digits, spaces, quotes and other scripts', async db => {
-      const names = ['42', 'a b', "it's", 'Главное', 'item_7'];
+      const names = ['42', 'a b', "it's", 'Главное', 'item_7', '*'];
       for (const name of names) {
         assert.deepEqual(await db.createNamedLink(name, 'thing', name), { id: name, source: 'thing', target: name });
       }
@@ -259,6 +259,20 @@ for (const backend of backends) {
       assert.deepEqual(
         sorted(await db.findLinks({ source: 'thing' })),
         sorted([...names, 'thing'].map(name => ({ id: name, source: 'thing', target: name })))
+      );
+    });
+
+    test('updates and deletes the link named * and nothing else', async db => {
+      // Unquoted, clink reads * as "any link", which matches every link
+      await db.ensureTypes();
+      await db.createInstance('user', 'alice');
+      assert.deepEqual(await db.createInstance('user', '*'), { id: '*', source: 'user', target: '*' });
+      assert.deepEqual(await db.updateLink('*', 'alice', '*'), { id: '*', source: 'alice', target: '*' });
+      assert.equal(await db.deleteLink('*'), true);
+      assert.equal(await db.readLink('*'), null);
+      assert.deepEqual(
+        sorted(await db.readAllLinks()),
+        sorted([...db.types, { id: 'alice', source: 'user', target: 'alice' }])
       );
     });
 

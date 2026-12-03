@@ -22,7 +22,7 @@ experiments/evidence (see the README there):
 from collections import deque
 from typing import Any, Dict, List, Optional
 
-from links_notation import Parser
+from links_notation import Parser, reference_quote
 
 from links_client.references import format_reference, reference_of_node
 from links_client.services.link_db_service import LinkDBService
@@ -30,6 +30,20 @@ from links_client.services.link_db_service import LinkDBService
 
 def _is_variable(text: Any) -> bool:
     return isinstance(text, str) and text.startswith("$")
+
+
+# clink reads an unquoted ``*`` as its Any constant (4294967292), never as a name
+# (verified with clink 5.6.0); quoted, ``'*'`` is an ordinary name.
+_ANY_ERROR = "Cannot ensure unsupported link address 4294967292"
+
+
+def _is_any_token(node: Any) -> bool:
+    if node.id != "*":
+        return False
+    quote = getattr(node, "quote", None)
+    if quote is None:
+        quote = reference_quote(getattr(node, "raw_id", None))
+    return not quote
 
 
 class FakeClink:
@@ -72,6 +86,8 @@ class FakeClink:
 
     def _resolve(self, node: Any, auto_create: bool, out: List[str]) -> int:
         """Resolve a reference node of a substitution to an address, creating points when allowed."""
+        if _is_any_token(node):
+            raise RuntimeError(_ANY_ERROR)
         reference = reference_of_node(node)
         if isinstance(reference, int):
             if reference == 0:
@@ -96,7 +112,7 @@ class FakeClink:
         reference = reference_of_node(node)
         if isinstance(reference, int):
             return [reference] if reference in self.links else []
-        if _is_variable(reference) or reference not in self.names:
+        if _is_any_token(node) or _is_variable(reference) or reference not in self.names:
             # A missing name acts like a variable here (verified with clink 5.6.0)
             return list(self.links)
         return [self.names[reference]]
@@ -105,6 +121,8 @@ class FakeClink:
     def _name_of_node(node: Any) -> Optional[str]:
         if node.id is None:
             return None
+        if _is_any_token(node):
+            raise RuntimeError(_ANY_ERROR)
         name = reference_of_node(node)
         if isinstance(name, int):
             raise RuntimeError("clink assigns addresses itself")

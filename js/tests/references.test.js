@@ -36,6 +36,12 @@ describe('references', () => {
     assert.equal(formatReference('Главное'), 'Главное');
   });
 
+  it('quotes the name * so clink never reads it as "any link"', () => {
+    assert.equal(formatReference('*'), "'*'");
+    assert.equal(formatReference('a*'), 'a*');
+    assert.equal(parseLinks(`(${formatReference('*')}: user ${formatReference('*')})`)[0].id, '*');
+  });
+
   it('rejects names that clink would read back as variables', () => {
     assert.throws(() => formatReference('$any'), /must not start with "\$"/);
     assert.throws(() => formatReference(''), /Invalid link reference/);
