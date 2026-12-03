@@ -15,6 +15,12 @@ pub mod services;
 pub mod types;
 pub mod utils;
 
+/// The code blocks of README.md, compiled (and run unless marked `no_run`)
+/// by `cargo test --doc`.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 pub use api::{ILinks, ILinksError, LinkConstants, Nested, RecursiveLinks, RecursiveLinksError};
 pub use references::{Link, LinkChange, Reference};
 pub use services::auth_storage_service::{
