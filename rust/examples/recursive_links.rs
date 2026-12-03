@@ -78,7 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The inner doublet is created first; the outer one refers to its address
     let pair = Nested::list(["red", "green"]);
     let created = recursive
-        .create_from_nested_array(&[pair.clone(), Nested::List(vec![pair, "blue".into()])])
+        .create_from_nested_array(&[pair.clone(), Nested::list([pair, "blue".into()])])
         .await?;
     let created: Vec<String> = created.iter().map(ToString::to_string).collect();
     println!("Created: {}", created.join(", "));

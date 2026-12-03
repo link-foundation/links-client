@@ -26,6 +26,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use thiserror::Error;
 use tracing::{error, warn};
@@ -63,14 +64,16 @@ pub enum RecursiveLinksError {
 
 /// A nested value: a reference, a list or named entries.
 ///
-/// Rust values own their parts, so unlike JavaScript arrays a `Nested` cannot
-/// contain itself; a cycle is stored by naming a link and referring to the name.
+/// Lists are shared (`Arc`), so cloning a value is cheap and
+/// [`RecursiveLinks::read_as_nested`] returns the same list for every
+/// occurrence of a link. A `Nested` cannot contain itself; a cycle is stored by
+/// naming a link and referring to the name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Nested {
     /// A name or an address
     Ref(Reference),
     /// A list: two elements are a doublet, any other number a sequence
-    List(Vec<Nested>),
+    List(Arc<[Nested]>),
     /// Named entries, like a JavaScript object. Each entry is the named link
     /// `(name: elements…)`; inside a list every entry is one element.
     Object(Vec<(String, Vec<Nested>)>),
@@ -114,7 +117,7 @@ impl From<u64> for Nested {
 
 impl From<Vec<Self>> for Nested {
     fn from(items: Vec<Self>) -> Self {
-        Self::List(items)
+        Self::List(items.into())
     }
 }
 
@@ -193,8 +196,10 @@ pub fn expand_nested(reference: &Reference, links: &[Link]) -> Nested {
     let Some(children) = children_of(reference) else {
         return Nested::Ref(reference.clone());
     };
-    // Iterative depth-first expansion; `on_path` holds the references being expanded
+    // Iterative depth-first expansion; `on_path` holds the references being
+    // expanded and `expanded` the value of each reference expanded so far
     let mut on_path = HashSet::from([reference.clone()]);
+    let mut expanded: HashMap<Reference, Nested> = HashMap::new();
     let mut stack = vec![Frame {
         reference: reference.clone(),
         children,
@@ -206,15 +211,22 @@ pub fn expand_nested(reference: &Reference, links: &[Link]) -> Nested {
         if frame.next == frame.children.len() {
             let done = stack.pop().expect("a frame is on the stack");
             on_path.remove(&done.reference);
-            let value = Nested::List(done.result);
+            let value = Nested::List(done.result.into());
             match stack.last_mut() {
-                Some(parent) => parent.result.push(value),
+                Some(parent) => {
+                    parent.result.push(value.clone());
+                    expanded.insert(done.reference, value);
+                }
                 None => return value,
             }
             continue;
         }
         let child = frame.children[frame.next].clone();
         frame.next += 1;
+        if let Some(value) = expanded.get(&child) {
+            frame.result.push(value.clone());
+            continue;
+        }
         let grandchildren = if on_path.contains(&child) {
             None
         } else {
@@ -313,10 +325,10 @@ enum Piece<'a> {
 }
 
 impl<'a> Piece<'a> {
-    const fn of(item: &'a Nested) -> Self {
+    fn of(item: &'a Nested) -> Self {
         match item {
             Nested::Ref(reference) => Self::Ref(reference),
-            Nested::List(items) => Self::Items(None, items.as_slice()),
+            Nested::List(items) => Self::Items(None, items),
             Nested::Object(entries) => Self::Entries(entries.as_slice()),
         }
     }
@@ -648,9 +660,11 @@ impl RecursiveLinks {
     /// Expand a reference into nested lists: a sequence becomes the list of
     /// its elements, a doublet `[source, target]`, and a point (a link whose
     /// source and target are itself, such as `(1: 1 1)`) or an unknown
-    /// reference stays a reference. The walk uses an explicit stack; a
-    /// reference that is already being expanded (a cycle) is returned as the
-    /// reference itself.
+    /// reference stays a reference. Each link is expanded once: a reference
+    /// that occurs inside its own expansion (a cycle) is returned as the
+    /// reference itself, and any other repeat is the same shared list as its
+    /// first expansion, so shared structure is read in linear time. The walk
+    /// uses an explicit stack.
     pub async fn read_as_nested(
         &self,
         reference: impl Into<Reference>,
@@ -742,7 +756,7 @@ impl RecursiveLinks {
                 if node_reference(node).is_some() && converted.len() == 1 {
                     converted.remove(0)
                 } else {
-                    Nested::List(converted)
+                    Nested::List(converted.into())
                 }
             })
             .collect())
@@ -753,7 +767,7 @@ impl RecursiveLinks {
 fn wrap_node(node: &Node, values: Vec<Nested>) -> Nested {
     match node_reference(node) {
         Some(id) => Nested::Object(vec![(id.value.clone(), values)]),
-        None => Nested::List(values),
+        None => Nested::List(values.into()),
     }
 }
 
@@ -795,7 +809,7 @@ fn convert_node(top: &Node) -> Vec<Nested> {
         frame.next += 1;
         if node_values(child).is_empty() {
             frame.out.push(node_reference(child).map_or_else(
-                || Nested::List(Vec::new()),
+                || Nested::List(Arc::new([])),
                 |reference| Nested::Ref(Reference::from_syntax(reference)),
             ));
         } else {
@@ -897,7 +911,7 @@ mod tests {
             ],
             vec![names(&["red", "green", "blue"])],
         ] {
-            assert_eq!(parse(&notation(&Nested::List(original.clone()))), original);
+            assert_eq!(parse(&notation(&Nested::from(original.clone()))), original);
         }
         let object = Nested::named(
             "outer",
@@ -919,8 +933,8 @@ mod tests {
         assert_eq!(text.len(), 20_000 * 4 + "leaf".len());
         // Drop the value without recursing through 20 000 levels
         let mut current = deep;
-        while let Nested::List(mut items) = current {
-            current = items.swap_remove(0);
+        while let Nested::List(items) = current {
+            current = items[0].clone();
         }
     }
 
@@ -981,7 +995,7 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("at least 2 elements"), "{error}");
         let error = recursive
-            .create_from_nested_array(&[Nested::list([Nested::List(Vec::new()), r("x")])])
+            .create_from_nested_array(&[Nested::list([Nested::list::<Nested>([]), r("x")])])
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "Cannot create sequence from empty array");

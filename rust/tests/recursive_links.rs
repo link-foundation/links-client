@@ -4,6 +4,8 @@
 
 mod support;
 
+use std::sync::Arc;
+
 use links_client::api::recursive_links::sequence_element_name;
 use links_client::types::SEQUENCE_TYPE;
 use links_client::{ILinks, Link, Nested, NewLink, RecursiveLinks, Reference};
@@ -19,6 +21,25 @@ fn r(reference: impl Into<Reference>) -> Nested {
 
 fn names(items: &[&str]) -> Nested {
     Nested::list(items.iter().copied())
+}
+
+/// Follow the first element of a doublet `depth` times, checking that both
+/// elements are the same shared list each time.
+fn first_of_shared_doublets(mut value: Nested, depth: usize) -> Nested {
+    for level in 0..depth {
+        let Nested::List(items) = value else {
+            panic!("level {level} is not a list");
+        };
+        let [Nested::List(first), Nested::List(second)] = &*items else {
+            panic!("level {level} is not a doublet of lists");
+        };
+        assert!(
+            Arc::ptr_eq(first, second),
+            "level {level} is expanded twice"
+        );
+        value = items[0].clone();
+    }
+    value
 }
 
 #[test]
@@ -177,6 +198,35 @@ fn walks_and_deletes_end_on_self_loops_and_two_cycles() {
             sorted_ids(recursive.get_all_links().await.unwrap()),
             ["x", "y", "z"]
         );
+    });
+}
+
+#[test]
+fn expands_each_link_once_so_shared_structure_is_read_in_linear_time() {
+    on_each_backend(|fixture| async move {
+        let recursive = recursive(&fixture, "shared.links");
+        // (n1: a b) (n2: n1 n1) ... (n40: n39 n39) holds 2^39 copies of (a b)
+        // when expanded naively
+        let mut chain = vec![NewLink::named("n1", "a", "b")];
+        chain.extend((2..=40).map(|k| {
+            let below = format!("n{}", k - 1);
+            NewLink::named(format!("n{k}"), below.clone(), below)
+        }));
+        recursive.db().create_links(&chain, None).await.unwrap();
+        let ab = names(&["a", "b"]);
+        let half = Nested::list([ab.clone(), ab.clone()]);
+        let n3 = recursive.read_as_nested("n3").await.unwrap();
+        assert_eq!(n3, Nested::list([half.clone(), half]));
+        // A repeat is the list expanded first; checked on n3, so a regression
+        // fails here instead of expanding n40 2^39 times
+        assert_eq!(first_of_shared_doublets(n3, 2), ab);
+        let n40 = recursive.read_as_nested("n40").await.unwrap();
+        assert_eq!(first_of_shared_doublets(n40, 39), ab);
+        // The same chain with a cycle: n1 refers back to n40, which stays a
+        // reference inside its own expansion
+        recursive.db().update_link("n1", "n40", "b").await.unwrap();
+        let n40 = recursive.read_as_nested("n40").await.unwrap();
+        assert_eq!(first_of_shared_doublets(n40, 39), names(&["n40", "b"]));
     });
 }
 
