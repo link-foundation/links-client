@@ -64,8 +64,12 @@ doublets, or that lacks a marker a service needs, is rejected with an error.
 | Token, password | `(token_<n>: token token_<n>)` and `(token_<n> user_<n>)`; the same with `password` and `pwd_<n>` |
 | Sequence of n elements | `(S: sequence S)`, `(S.1: S e1)`, `(S.2: S.1 e2)`, …, `(S.n: S.(n-1) en)` |
 
-`<hash>` is the first 12 hex digits of the SHA-256 of the item's JSON, so the
-same item gets the same name in every client. A parent of `null` / `None` (or
+`<hash>` is the first 12 hex digits of the SHA-256 of the item's JSON, written
+as JavaScript's `JSON.stringify` writes it: no spaces, keys that are array
+indices (`"1"`, `"10"`) first in ascending order and the other keys in
+insertion order, and numbers as JavaScript prints them (`1` for `1.0`, `1e-7`,
+`1e+21`). The Python and Rust clients write the same text, so the same item gets
+the same name in every client. A parent of `null` / `None` (or
 `0`, the NULL address) stores a root item, without a placement link. Menu reads
 add `_itemId` (the item name), `_linkId` (the placement link, or the item name
 for a root item), `_parentId` (in the flat list) and `_ref` (see below) to the

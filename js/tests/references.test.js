@@ -95,6 +95,28 @@ describe('references', () => {
       path.join('data', 'auth.names.links')
     ]);
   });
+
+  it('derives the same content names as the Python and Rust clients', () => {
+    // python/tests/test_js_json.py and the Rust tests check the same names
+    const vectors = [
+      [{ label: 'Home', to: '/' }, 'menu-item-d6f506b022f3'],
+      [{ label: 'x', 1: 'y' }, 'menu-item-aa1e96a3e9e6'],
+      [{ label: 'x', order: 1.0 }, 'menu-item-c5fc2d52db8f'],
+      [{ 10: 1, 2: 2, '02': 3, a: 4, 4294967295: 5, 4294967294: 6 }, 'menu-item-6581b089ae24'],
+      [
+        { n: 1e-7, m: 1e21, k: 123.456, z: -0, big: 2 ** 60, small: 5e-324, half: 0.5, e20: 1e20 },
+        'menu-item-2dce9cd1de18'
+      ],
+      [{ s: 'it\'s "q" \n\t\u0001\u007f Главное 😀 \\' }, 'menu-item-78b59864a873'],
+      [
+        { label: 'Group', items: [], nested: { b: [1, 2.5, null, true, false], a: {} } },
+        'menu-item-c322a5b906cc'
+      ]
+    ];
+    for (const [content, name] of vectors) {
+      assert.equal(contentName('menu-item', content), name);
+    }
+  });
 });
 
 describe('type markers', () => {

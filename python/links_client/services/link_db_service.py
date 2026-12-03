@@ -7,12 +7,12 @@ instead of being numbers in code.
 """
 
 import hashlib
-import json
 import os
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Union
 
+from links_client.js_json import stringify
 from links_client.references import (
     Link,
     Reference,
@@ -40,10 +40,11 @@ READ_ALL_QUERY = "((($i: $s $t)) (($i: $s $t)))"
 def content_name(prefix: str, content: Any) -> str:
     """Build a link name from content, e.g. ``menu-item-3f2a9c1b7d4e``.
 
-    The content is serialized like ``JSON.stringify`` does, so the JavaScript
-    client derives the same name for the same content.
+    The content is serialized exactly like ``JSON.stringify`` does (see
+    :mod:`links_client.js_json`), so the JavaScript client derives the same
+    name for the same content.
     """
-    text = json.dumps(content, separators=(",", ":"), ensure_ascii=False)
+    text = stringify(content)
     return f"{prefix}-{hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]}"
 
 

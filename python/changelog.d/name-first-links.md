@@ -21,6 +21,7 @@
 - `AuthStorageService.delete_user`, `delete_token` and `delete_password` delete only users, tokens and passwords and return False for other names, such as the type markers.
 - The name `*` is always quoted: clink reads an unquoted `*` as "any link", so updating or deleting the link named `*` would have changed every link.
 - Menu items whose stored data is empty, such as a group that only has children, are no longer dropped from `get_menu_structure` and `get_all_menu_items`.
+- Content names hash the JSON text that JavaScript's `JSON.stringify` writes (new `links_client.js_json.stringify`) instead of `json.dumps(sort_keys=True)`, so every item, including items with integer-like keys or numbers such as `1.0`, gets the same `menu-item-<hash>` name as in the JavaScript client.
 
 ### Removed
 
