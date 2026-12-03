@@ -11,11 +11,12 @@ import LinkDBService, { databaseFiles } from '../../src/services/link-db-service
 
 const MIN_MAJOR = 5;
 
+const env = {
+  ...process.env,
+  PATH: [path.join(os.homedir(), '.dotnet', 'tools'), process.env.PATH].join(path.delimiter)
+};
+
 function detectClink() {
-  const env = {
-    ...process.env,
-    PATH: [path.join(os.homedir(), '.dotnet', 'tools'), process.env.PATH].join(path.delimiter)
-  };
   try {
     const version = execFileSync('clink', ['--version'], { env, encoding: 'utf8', timeout: 60000 }).trim();
     const major = Number.parseInt(version, 10);
@@ -43,7 +44,8 @@ export const itWithClink = clink.available ? it : it.skip;
 /**
  * A fresh database in a temporary directory.
  * @param {string} name - Database file name
- * @returns {{dir: string, dbPath: string, cleanup: () => void}} - Paths and cleanup
+ * @returns {{dir: string, dbPath: string, files: () => string[], cleanup: () => void}} -
+ *   Paths, the files clink keeps for the database, and cleanup
  */
 export function temporaryDatabase(name = 'test.links') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'links-client-'));
@@ -54,6 +56,17 @@ export function temporaryDatabase(name = 'test.links') {
     files: () => databaseFiles(dbPath),
     cleanup: () => fs.rmSync(dir, { recursive: true, force: true })
   };
+}
+
+/**
+ * Run clink directly (no shell) and return its output.
+ * @param {string} dbPath - Database file
+ * @param {string} query - LiNo query
+ * @param {...string} flags - Flags such as `--changes` or `--after`
+ * @returns {string} - Trimmed standard output
+ */
+export function runClink(dbPath, query, ...flags) {
+  return execFileSync('clink', [query, '--db', dbPath, ...flags], { env, encoding: 'utf8', timeout: 120000 }).trim();
 }
 
 export { LinkDBService };
