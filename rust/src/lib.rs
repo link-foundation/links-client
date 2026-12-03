@@ -16,4 +16,10 @@ pub mod utils;
 
 pub use api::{ILinks, ILinksError, LinkConstants, Nested, RecursiveLinks, RecursiveLinksError};
 pub use references::{Link, LinkChange, Reference};
+pub use services::auth_storage_service::{
+    AuthStatistics, AuthStorageError, AuthStorageService, EntityCount,
+};
 pub use services::link_db_service::{LinkDBError, LinkDBService, LinkFilter, NewLink};
+pub use services::menu_storage_service::{
+    read_menu_graph, MenuEntry, MenuGraph, MenuStatistics, MenuStorageError, MenuStorageService,
+};
