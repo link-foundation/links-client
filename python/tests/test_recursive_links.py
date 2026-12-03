@@ -204,6 +204,26 @@ class TestEmulated:
         assert recursive.read_as_nested("unknown") == "unknown"
         assert recursive.read_sequence("a") is None
 
+    def test_expands_each_link_once_so_shared_structure_is_read_in_linear_time(self, recursive, deadline):
+        # (n1: a b) (n2: n1 n1) ... (n40: n39 n39) holds 2**39 copies of (a b) when expanded naively
+        chain = [{"id": "n1", "source": "a", "target": "b"}]
+        chain += [{"id": f"n{k}", "source": f"n{k - 1}", "target": f"n{k - 1}"} for k in range(2, 41)]
+        recursive.db.create_links(chain)
+        ab = ["a", "b"]
+        assert recursive.read_as_nested("n3") == [[ab, ab], [ab, ab]]
+        n3 = recursive.read_as_nested("n3")
+        assert n3[0] is n3[1], "a repeat reuses the value expanded first"
+
+        def bottom(value):
+            for _ in range(40, 1, -1):
+                assert value[0] is value[1]
+                value = value[0]
+            return value
+
+        assert bottom(recursive.read_as_nested("n40")) == ab
+        # The same chain with a cycle: n1 refers back to n40, which stays a reference inside its own expansion
+        recursive.db.update_link("n1", "n40", "b")
+        assert bottom(recursive.read_as_nested("n40")) == ["n40", "b"]
     def test_expands_a_sequence_whose_element_refers_back_to_it(self, recursive, deadline):
         recursive.db.create_links([
             {"id": "S", "source": SEQUENCE_TYPE, "target": "S"},

@@ -1,0 +1,44 @@
+clink 5.6.0+e6bc26d26a7c7cfeb15e98a029590c1fb4ecb6ee
+$ clink () ((type: type type) (user: type user) (alice: user alice)) --changes
+    () ((type: type type))
+    () ((user: type user))
+    () ((alice: user alice))
+    [exit 0]
+## create a link named * without quotes
+$ clink () ((*: user *)) --changes
+    Error: Query error: Cannot ensure unsupported link address 4294967292. Only non-zero internal references in the supported range can be created.
+    [exit 1]
+## create a link named * with quotes
+$ clink () (('*': user '*')) --changes
+    () ((*: user *))
+    [exit 0]
+## read * with quotes
+$ clink ((('*': $s $t)) (('*': $s $t))) --changes
+    ((*: user *)) ((*: user *))
+    [exit 0]
+## read * without quotes
+$ clink (((*: $s $t)) ((*: $s $t))) --changes
+    ((type: type type)) ((type: type type))
+    ((user: type user)) ((user: type user))
+    ((alice: user alice)) ((alice: user alice))
+    ((*: user *)) ((*: user *))
+    [exit 0]
+## delete * with quotes
+$ clink ((('*': $s $t)) ()) --changes
+    ((4: user 4)) ()
+    [exit 0]
+## what is left
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    (type: type type)
+    (user: type user)
+    (alice: user alice)
+    [exit 0]
+## delete * without quotes
+$ clink (((*: $s $t)) ()) --changes
+    ((1: 1 1)) ()
+    ((2: 1 2)) ()
+    ((3: 2 3)) ()
+    [exit 0]
+## what is left
+$ clink ((($i: $s $t)) (($i: $s $t))) --after
+    [exit 0]

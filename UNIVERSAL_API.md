@@ -322,9 +322,10 @@ recursive_links.read_sequence('colors')  # ['red', 'green', 'blue']
 #### `readAsNested(reference)` / `read_as_nested(reference)`
 
 Expands a reference: a sequence becomes the array of its elements, a doublet
-`[source, target]`, and a point or an unknown reference stays a reference. A
-reference that is already being expanded (a cycle) is returned as the
-reference itself.
+`[source, target]`, and a point or an unknown reference stays a reference.
+Each link is expanded once: a reference that occurs inside its own expansion
+(a cycle) is returned as the reference itself, and any other repeat is the
+same value as its first expansion, so shared structure is read in linear time.
 
 ```javascript
 // JavaScript

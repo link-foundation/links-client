@@ -245,7 +245,7 @@ class MenuStorageService:
             while stack:
                 item_id, link_id, into = stack.pop()
                 item_data = self.load_item_data(item_id)
-                if not item_data:
+                if item_data is None:
                     continue
                 menu_item = {**item_data, "_linkId": link_id, "_itemId": item_id}
                 into.append(menu_item)
@@ -291,7 +291,7 @@ class MenuStorageService:
         items: List[Dict[str, Any]] = []
         for item_id in graph.items:
             item_data = self.load_item_data(item_id)
-            if not item_data:
+            if item_data is None:
                 continue
             placements = graph.parents.get(item_id, [])
             if not placements:

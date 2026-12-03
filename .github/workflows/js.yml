@@ -74,6 +74,7 @@ jobs:
   test-js:
     name: Test JavaScript
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [changeset-check]
     if: always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changeset-check.result == 'success')
     steps:

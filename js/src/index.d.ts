@@ -298,6 +298,7 @@ export class RecursiveLinks {
   createFromNestedObject(nestedObject: NestedLinkObject): Promise<Record<string, Reference>>;
   createSequence(elements: readonly Reference[], name?: string | null): Promise<string>;
   readSequence(sequence: string, links?: readonly Link[] | null): Promise<Reference[] | null>;
+  /** Expands each link once; a repeat is the same value as its first expansion, a cycle stays a reference. */
   readAsNested(reference: Reference): Promise<NestedReadValue>;
   readAsNestedArray(restriction?: LinkRestriction | null): Promise<Reference[][]>;
   toLinksNotation(input: NestedLinkArray | NestedLinkObject | Reference): string;

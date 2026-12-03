@@ -172,6 +172,29 @@ describe('RecursiveLinks on emulated clink', () => {
     assert.equal(await recursive.readSequence('a'), null);
   });
 
+  it('expands each link once, so shared structure is read in linear time', async () => {
+    const recursive = memoryLinks();
+    // (n1: a b) (n2: n1 n1) ... (n40: n39 n39) holds 2**39 copies of (a b) when expanded naively
+    const chain = [{ id: 'n1', source: 'a', target: 'b' }];
+    for (let k = 2; k <= 40; k++) chain.push({ id: `n${k}`, source: `n${k - 1}`, target: `n${k - 1}` });
+    await recursive.db.createLinks(chain);
+    const ab = ['a', 'b'];
+    assert.deepEqual(await recursive.readAsNested('n3'), [[ab, ab], [ab, ab]]);
+    const n3 = await recursive.readAsNested('n3');
+    assert.equal(n3[0], n3[1], 'a repeat reuses the value expanded first');
+    const bottom = (value) => {
+      for (let k = 40; k > 1; k--) {
+        assert.equal(value[0], value[1]);
+        value = value[0];
+      }
+      return value;
+    };
+    assert.deepEqual(bottom(await recursive.readAsNested('n40')), ab);
+    // The same chain with a cycle: n1 refers back to n40, which stays a reference inside its own expansion
+    await recursive.db.updateLink('n1', 'n40', 'b');
+    assert.deepEqual(bottom(await recursive.readAsNested('n40')), ['n40', 'b']);
+  });
+
   it('stops reading a sequence whose elements do not follow each other', async () => {
     const recursive = memoryLinks();
     await recursive.db.createLinks([

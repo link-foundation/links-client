@@ -233,8 +233,10 @@ class RecursiveLinks:
         A sequence becomes the list of its elements, a doublet
         ``[source, target]``, and a point (a link whose source and target are
         itself, such as ``(1: 1 1)``) or an unknown reference stays a
-        reference. The walk uses an explicit stack; a reference that is
-        already being expanded (a cycle) is returned as the reference itself.
+        reference. Each link is expanded once: a reference that occurs inside
+        its own expansion (a cycle) is returned as the reference itself, and
+        any other repeat reuses the value expanded first, so shared structure
+        is read in linear time. The walk uses an explicit stack.
         """
         links = self.db.read_all_links()
         by_id = {_key(link["id"]): link for link in links}
@@ -254,20 +256,26 @@ class RecursiveLinks:
         root_children = children_of(reference)
         if root_children is None:
             return reference
-        # Iterative depth-first expansion; on_path holds the references being expanded
+        # Iterative depth-first expansion; on_path holds the references being
+        # expanded and expanded the value of each reference expanded so far
         root = {"reference": reference, "children": root_children, "result": [], "next": 0}
         stack = [root]
         on_path = {_key(reference)}
+        expanded: Dict[tuple, List[Any]] = {}
         while stack:
             frame = stack[-1]
             if frame["next"] == len(frame["children"]):
                 stack.pop()
                 on_path.discard(_key(frame["reference"]))
+                expanded[_key(frame["reference"])] = frame["result"]
                 if stack:
                     stack[-1]["result"].append(frame["result"])
                 continue
             child = frame["children"][frame["next"]]
             frame["next"] += 1
+            if _key(child) in expanded:
+                frame["result"].append(expanded[_key(child)])
+                continue
             grand_children = None if _key(child) in on_path else children_of(child)
             if grand_children is None:
                 frame["result"].append(child)

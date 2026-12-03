@@ -205,6 +205,20 @@ describe('MenuStorageService on emulated clink only', () => {
     }
   });
 
+  it('keeps a group item whose only data is its children', async () => {
+    const { menu, dir } = open();
+    try {
+      // The group is stored with the data {}, which is still an item
+      await menu.storeMenuStructure([{ items: [{ label: 'Child' }] }]);
+      const structure = await menu.getMenuStructure();
+      assert.equal(structure.length, 1);
+      assert.deepEqual(outline(structure[0].items), ['Child']);
+      assert.equal((await menu.getAllMenuItems()).length, 2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('keeps data files of names from requests inside the data directory', async () => {
     const { menu, dir } = open();
     try {

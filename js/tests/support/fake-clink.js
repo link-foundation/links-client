@@ -20,6 +20,10 @@ import { formatReference, referenceFromText } from '../../src/references.js';
 import LinkDBService from '../../src/services/link-db-service.js';
 
 const isVariable = text => typeof text === 'string' && text.startsWith('$');
+// clink reads an unquoted `*` as its Any constant (4294967292), never as a name
+// (verified with clink 5.6.0); quoted, `'*'` is an ordinary name.
+const isAnyToken = node => node.id === '*' && !node.quote;
+const ANY_ERROR = 'Cannot ensure unsupported link address 4294967292';
 
 export class FakeClink {
   constructor() {
@@ -59,6 +63,7 @@ export class FakeClink {
 
   /** Resolve a reference node of a substitution to an address, creating points when allowed. */
   _resolve(node, autoCreate, out) {
+    if (isAnyToken(node)) throw new Error(ANY_ERROR);
     const reference = referenceFromText(node.id, node.quote);
     if (typeof reference === 'number') {
       if (reference === 0) throw new Error('0 is the null link and cannot be used in a substitution');
@@ -81,7 +86,7 @@ export class FakeClink {
     if (typeof reference === 'number') {
       return this.links.has(reference) ? [reference] : [];
     }
-    if (isVariable(reference) || !this.names.has(reference)) {
+    if (isAnyToken(node) || isVariable(reference) || !this.names.has(reference)) {
       // A missing name acts like a variable here (verified with clink 5.6.0)
       return [...this.links.keys()];
     }
@@ -90,6 +95,7 @@ export class FakeClink {
 
   _nameOfNode(node) {
     if (node.id === null || node.id === undefined) return null;
+    if (isAnyToken(node)) throw new Error(ANY_ERROR);
     const name = referenceFromText(node.id, node.quote);
     if (typeof name === 'number') throw new Error('clink assigns addresses itself');
     return name;

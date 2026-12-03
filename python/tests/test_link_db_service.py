@@ -264,7 +264,7 @@ class TestSharedScenarios:
         assert link_db.read_link("menu-item") == {"id": "menu-item", "source": "type", "target": "menu-item"}
 
     def test_round_trips_names_with_digits_spaces_quotes_and_other_scripts(self, link_db):
-        names = ["42", "a b", "it's", "Главное", "item_7"]
+        names = ["42", "a b", "it's", "Главное", "item_7", "*"]
         for name in names:
             assert link_db.create_named_link(name, "thing", name) == {"id": name, "source": "thing", "target": name}
         for name in names:
@@ -274,6 +274,18 @@ class TestSharedScenarios:
         )
         # The name "42" is not the address 42
         assert all(type(link["id"]) is str for link in link_db.find_links(source="thing"))
+
+    def test_updates_and_deletes_the_link_named_star_and_nothing_else(self, link_db):
+        # Unquoted, clink reads * as "any link", which matches every link
+        link_db.ensure_types()
+        link_db.create_instance("user", "alice")
+        assert link_db.create_instance("user", "*") == {"id": "*", "source": "user", "target": "*"}
+        assert link_db.update_link("*", "alice", "*") == {"id": "*", "source": "alice", "target": "*"}
+        assert link_db.delete_link("*") is True
+        assert link_db.read_link("*") is None
+        assert by_id(link_db.read_all_links()) == by_id(
+            link_db.types + [{"id": "alice", "source": "user", "target": "alice"}]
+        )
 
     def test_clears_the_database_type_markers_included(self, link_db):
         link_db.ensure_types()

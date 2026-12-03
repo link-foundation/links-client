@@ -242,6 +242,14 @@ class TestEmulatedOnly:
         assert menu.delete_menu_item(first_id) is True
         assert menu.get_all_menu_items() == []
 
+    def test_keeps_a_group_item_whose_only_data_is_its_children(self, memory_menu):
+        # The group is stored with the data {}, which is still an item
+        memory_menu.store_menu_structure([{"items": [{"label": "Child"}]}])
+        structure = memory_menu.get_menu_structure()
+        assert len(structure) == 1
+        assert outline(structure[0]["items"]) == ["Child"]
+        assert len(memory_menu.get_all_menu_items()) == 2
+
     def test_keeps_data_files_of_names_from_requests_inside_the_data_directory(self, memory_menu, data_dir):
         memory_menu.save_item_data("../escape", {"label": "x"})
         assert os.listdir(data_dir) == ["..%2Fescape.json"]

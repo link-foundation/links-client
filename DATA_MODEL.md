@@ -19,6 +19,9 @@ Names are how the clients identify data. Addresses are used only for links
 that have no name, such as the relation `(about home)`. The name `"1"` and the
 address `1` are different references: clink prints a name made only of digits
 in quotes (`'1'`), and the clients keep the two apart in every language.
+The clients also quote the name `*`, because clink reads an unquoted `*` as
+"any link": a delete of the link named `*` would otherwise delete every link
+(`experiments/evidence/probe-star-560.txt`).
 
 clink output is parsed with [links-notation](https://github.com/link-foundation/links-notation),
 so names with digits, spaces, punctuation or non-Latin letters read back
@@ -61,8 +64,12 @@ doublets, or that lacks a marker a service needs, is rejected with an error.
 | Token, password | `(token_<n>: token token_<n>)` and `(token_<n> user_<n>)`; the same with `password` and `pwd_<n>` |
 | Sequence of n elements | `(S: sequence S)`, `(S.1: S e1)`, `(S.2: S.1 e2)`, …, `(S.n: S.(n-1) en)` |
 
-`<hash>` is the first 12 hex digits of the SHA-256 of the item's JSON, so the
-same item gets the same name in every client. A parent of `null` / `None` (or
+`<hash>` is the first 12 hex digits of the SHA-256 of the item's JSON, written
+as JavaScript's `JSON.stringify` writes it: no spaces, keys that are array
+indices (`"1"`, `"10"`) first in ascending order and the other keys in
+insertion order, and numbers as JavaScript prints them (`1` for `1.0`, `1e-7`,
+`1e+21`). The Python and Rust clients write the same text, so the same item gets
+the same name in every client. A parent of `null` / `None` (or
 `0`, the NULL address) stores a root item, without a placement link. Menu reads
 add `_itemId` (the item name), `_linkId` (the placement link, or the item name
 for a root item), `_parentId` (in the flat list) and `_ref` (see below) to the
@@ -92,8 +99,10 @@ followed once:
   `deleteUser` / `delete_user`, `deleteToken` / `delete_token` and
   `deletePassword` / `delete_password` delete only users, tokens and passwords
   and return false for any other name.
-- `readAsNested` / `read_as_nested` returns the plain reference where a link
-  would repeat one of its ancestors.
+- `readAsNested` / `read_as_nested` expands each link once. A link that occurs
+  inside its own expansion is returned as the plain reference, and any other
+  repeat is the same value as its first expansion, so
+  `(n1: a b) (n2: n1 n1) … (n40: n39 n39)` is read in 40 steps, not 2^39.
 - Converting a host value that contains itself (for example a Python list that
   contains itself) to links is refused with an error.
 
