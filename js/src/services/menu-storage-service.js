@@ -167,11 +167,10 @@ class MenuStorageService {
   async storeMenuItem(item, parentId = null) {
     const itemId = this.generateItemId(item);
 
-    // Save item data to file
-    await this.saveItemData(itemId, item);
-
-    // Create the item and, below a parent, the relation (itemId parentId)
+    // Create the item and, below a parent, the relation (itemId parentId);
+    // the data file is written only once the links are accepted
     await this._storeLinks([itemId], isRoot(parentId) ? [] : [{ child: itemId, parent: parentId }]);
+    await this.saveItemData(itemId, item);
     logger.info({ itemId, parentId }, 'Menu item stored in link database');
 
     return itemId;
@@ -186,6 +185,7 @@ class MenuStorageService {
    */
   async storeMenuStructure(menuItems, parentId = null) {
     const itemIds = [];
+    const itemData = [];
     const relations = [];
     const topLevel = [];
     const seen = new WeakMap();
@@ -203,8 +203,8 @@ class MenuStorageService {
         delete itemWithoutChildren.items;
         itemId = this.generateItemId(itemWithoutChildren);
         if (item !== null && typeof item === 'object') seen.set(item, itemId);
-        await this.saveItemData(itemId, itemWithoutChildren);
         itemIds.push(itemId);
+        itemData.push(itemWithoutChildren);
       }
 
       if (top) topLevel.push(itemId);
@@ -218,7 +218,11 @@ class MenuStorageService {
       }
     }
 
+    // Data files are written only once the links are accepted
     await this._storeLinks(itemIds, relations);
+    for (let index = 0; index < itemIds.length; index++) {
+      await this.saveItemData(itemIds[index], itemData[index]);
+    }
     return topLevel;
   }
 
