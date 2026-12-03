@@ -107,10 +107,18 @@ def _change_side(node: Any) -> Tuple[bool, Optional[Link]]:
     return False, None
 
 
+def _parse_strictly(parser: Parser, text: str) -> List[Any]:
+    # parse() recovers silently from unbalanced parentheses by folding the rest
+    # of the text into one node; parse_cst() refuses them, as the JavaScript
+    # parser does, so an unexpected line cannot swallow the links after it.
+    parser.parse_cst(text)
+    return parser.parse(text)
+
+
 def _parse_document(output: str) -> List[Any]:
     parser = Parser()
     try:
-        return parser.parse(output)
+        return _parse_strictly(parser, output)
     except ParseError:
         # Read line by line so that one unexpected line (a warning, a stack
         # trace) does not hide the links on the other lines.
@@ -119,7 +127,7 @@ def _parse_document(output: str) -> List[Any]:
             if not line.strip():
                 continue
             try:
-                nodes.extend(parser.parse(line))
+                nodes.extend(_parse_strictly(parser, line))
             except ParseError:
                 continue
         return nodes
