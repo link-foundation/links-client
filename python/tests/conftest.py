@@ -8,8 +8,10 @@ outdated clink fails there instead.
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 import pytest
@@ -60,6 +62,31 @@ def subprocess_boundary(request, monkeypatch):
             pytest.fail("Unit tests must not start clink; use MemoryLinkDB or mark the test as integration")
 
         monkeypatch.setattr(subprocess, "run", unexpected_subprocess)
+
+
+@pytest.fixture
+def deadline(request):
+    """Fail a test that runs too long instead of hanging (cycle tests).
+
+    pytest-timeout is not a dependency, so this uses SIGALRM where it exists:
+    10 seconds for unit tests and 120 seconds for integration tests.
+    """
+    usable = hasattr(signal, "setitimer") and threading.current_thread() is threading.main_thread()
+    if not usable:
+        yield
+        return
+    seconds = 120 if request.node.get_closest_marker("integration") else 10
+
+    def expire(signum, frame):
+        raise TimeoutError(f"{request.node.name} did not finish within {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, expire)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
 
 
 @pytest.fixture
