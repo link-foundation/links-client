@@ -21,6 +21,7 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 use tracing::{debug, error};
 
+use crate::js_json;
 use crate::references::{parse_changes, parse_links, InvalidReference, Link, Reference};
 use crate::services::clink::{ClinkRunner, QueryOptions, QueryRunner};
 use crate::services::memory_clink::MemoryClink;
@@ -176,10 +177,12 @@ impl LinkFilter {
 /// Build a link name from content, e.g. `menu-item-d6f506b022f3`.
 ///
 /// The name is the prefix and the first 12 hex digits of the SHA-256 of the
-/// content serialized as compact JSON. Keys keep their order, so objects
-/// built in the same order hash like `JSON.stringify` in the JavaScript package.
+/// content serialized exactly like `JSON.stringify` (see [`crate::js_json`]),
+/// so the JavaScript, Python and Rust clients derive the same name for the
+/// same item. Keys keep their insertion order, except that keys such as `"1"`
+/// come first, as in JavaScript.
 pub fn content_name(prefix: &str, content: &serde_json::Value) -> String {
-    let digest = Sha256::digest(content.to_string().as_bytes());
+    let digest = Sha256::digest(js_json::stringify(content).as_bytes());
     let mut name = format!("{prefix}-");
     for byte in &digest[..6] {
         let _ = write!(name, "{byte:02x}");

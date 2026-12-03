@@ -9,6 +9,7 @@
 #![allow(clippy::uninlined_format_args)]
 
 pub mod api;
+pub mod js_json;
 pub mod references;
 pub mod services;
 pub mod types;
